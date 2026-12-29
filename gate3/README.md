@@ -1,6 +1,6 @@
-# Gate 3 Part A
+# Gate 3
 
-The test page exercises the browser API, the two reply lanes, and the measured third grid row. The exchange-rate service is simulated. The local server uses actual FastAPI and SQLite checkpoint copies under Pydantic 1.10.27 and 2.14.4, with local stand-ins for Fly, Box, and Groq.
+The browser follows a case from a locked choice through two measured reply lanes, the verdict, and its proof. The exchange-rate service is simulated. The local server uses actual FastAPI and SQLite checkpoint copies under Pydantic 1.10.27 and 2.14.4, with local stand-ins for Fly, Box, and Groq.
 
 ## Local PowerShell
 
@@ -17,6 +17,8 @@ Create a case with JSON fields `day` (`monday` or `tuesday`), `choice`, `complai
 To verify a reveal, serialize its four fields as JSON with keys sorted alphabetically, no indentation or separator whitespace, and non-ASCII characters escaped. The SHA-256 of those UTF-8 bytes equals the original lock code. The app stores the raw typed string so the check also commits to its spelling and whitespace.
 
 The browser does not choose a verdict. Each result follows three independent runs on a clean checkpoint and a verified recording. Missing recordings produce unknown. The detached worker and scoped lifecycle use one probe at a time. An interrupted worker's successor cleans up its probe before closing the interrupted case and admitting the next one. An in-flight probe operation has a bounded timeout, so cancellation may wait for it to return.
+
+The current tab keeps its active case and resumes from the saved events after a refresh or dropped connection. A Gate 3 recording plays its stored event gaps at 1× or 8×. A Gate 2 recording shows the finished result and its real duration. Live write requests must use the exact public HTTPS origin saved by setup.
 
 ## Live PowerShell commands for a later authorized run
 
@@ -55,4 +57,10 @@ The estimates below cover the path to the verdict. They include measured Gate 1 
 $env:IWY_GATE3_REAL = '1'
 .\.venv-gate2\Scripts\python.exe -m pytest -q -s gate3/test_real.py
 Remove-Item Env:IWY_GATE3_REAL
+```
+
+The browser tests use the installed Chromium browser and Node's built-in APIs. Six verdict fixtures come from this real local matrix. The finished recording fixture comes from the qualified Gate 2 live case. Queue, connection, validation, cancellation, and availability faults are injected by the loopback test server.
+
+```powershell
+node --test gate3/test_page.mjs
 ```

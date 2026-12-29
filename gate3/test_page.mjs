@@ -1,0 +1,353 @@
+// Browser checks use the installed Chrome or Edge and Node's built-in WebSocket.
+import assert from "node:assert/strict";
+import {spawn} from "node:child_process";
+import {createServer} from "node:http";
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {fileURLToPath} from "node:url";
+import {setTimeout as sleep} from "node:timers/promises";
+import test from "node:test";
+
+const root = fileURLToPath(new URL(".", import.meta.url));
+const samples = JSON.parse(readFileSync(join(root, "fixtures", "page-cases.json"), "utf8"));
+const exe = [process.env.IWY_CHROMIUM, "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "/usr/bin/chromium",
+  "/usr/bin/google-chrome"].find(path => path && existsSync(path));
+const ids = ["monday", "tuesday"];
+const catalogue = {
+  days: ids.map((id, index) => ({
+    id, name: index === 0 ? "Monday" : "Tuesday",
+    checkpoints: ["09:10", "10:00", "11:30", "13:15", "15:40", "Now"].map((time, position) => ({
+      time, position: position + 1, note: ["Morning copy", "Notes edited", "Late morning copy",
+        "Packing note", "Meetup note", "Poster and expense"][position]
+    }))
+  })),
+  replies: ["unchanged", "number", "renamed", "not_recorded", "typed"].map((id, i) => ({
+    id, label: ["Same as before", "The reference arrives as a number", "A field was renamed",
+      "Nothing was recorded", "Type your own value"][i],
+    reply: [{currency: "INR", rate: 83.2, reference: "1042"}, {currency: "INR", rate: 83.2, reference: 1042},
+      {currency: "INR", price: 83.2, reference: "1042"}, null, null][i]
+  })),
+  examples: ["Settle-up worked before, now it crashes."]
+};
+
+const plainHeaders = {
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'",
+  "X-Content-Type-Options": "nosniff"
+};
+
+function fixtureServer() {
+  const current = {sample: samples.both_together, stage: "queued", ready: true, recorded: samples.gate2};
+  const assets = {"/": ["index.html", "text/html"], "/app.css": ["app.css", "text/css"],
+    "/app.js": ["app.js", "application/javascript"], "/icon.svg": ["icon.svg", "image/svg+xml"]};
+  const http = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const path = url.pathname;
+    const json = (value, status = 200) => {
+      res.writeHead(status, {...plainHeaders, "Content-Type": "application/json"});
+      res.end(JSON.stringify(value));
+    };
+    if (assets[path]) {
+      const [file, type] = assets[path];
+      const source = readFileSync(join(root, file), "utf8").replace("<!-- mode -->", '<span class="mode">LOCAL TEST</span>');
+      res.writeHead(200, {...plainHeaders, "Content-Type": type + "; charset=utf-8"});
+      res.end(source);
+      return;
+    }
+    if (path === "/api/health") return json({ready: current.ready, cases_left_today: current.budget ? 0 : 4});
+    if (path === "/api/days") {
+      if (current.waking) return json({message: "Waking"}, 503);
+      return json(catalogue);
+    }
+    if (path === "/api/recorded") return json({case: current.recorded, label: "Recorded case", recorded: true});
+    const sample = current.sample;
+    const now = Date.now() / 1000;
+    const base = {id: sample.id, lock_code: sample.lock_code, server_time: now, test: "settle_total"};
+    if (path === "/api/cases") {
+      let content = "";
+      for await (const chunk of req) content += chunk;
+      const input = JSON.parse(content);
+      if (input.complaint.includes("invalid test detail")) {
+        return json({message: 'Enter one JSON value. Put quotes around text, like "A12".', field: "typed"}, 422);
+      }
+      if (current.budget) return json({message: "Today's case budget is used up. You can watch a recorded case."}, 429);
+      if (!current.ready) return json({message: "The case worker is unavailable. You can watch a recorded case."}, 503);
+      if (current.rejected) {
+        return json({...base, state: "NOT_SURE", reason: current.rejected, examples: catalogue.examples, events: [],
+          message: current.rejected === "model_unavailable" ? "I could not reach the model to choose a test." : "No matching test."}, 201);
+      }
+      return json({...base, cancel_secret: "fixture-only-cancel", state: "CONFIRMING", confirm_by: now + 120, events: []}, 201);
+    }
+    if (path.endsWith("/confirm")) return json({...base, state: "QUEUED", queue_place: 2, events: []});
+    if (path.endsWith("/cancel")) {
+      current.stage = "cancelled";
+      return json({...base, state: "REPRODUCING", events: [
+        {seq: 99, type: "cancelling", message: "I am stopping the case and closing its computer."}
+      ]});
+    }
+    if (!path.startsWith("/api/cases/")) return json({message: "Missing"}, 404);
+    if (current.rejected) {
+      const message = current.rejected === "model_unavailable" ? "I could not reach the model to choose a test." : "No matching test.";
+      return json({...base, state: "NOT_SURE", reason: current.rejected, message,
+        proof: path.endsWith("/proof") ? {message} : undefined, events: []});
+    }
+    if (current.stage === "lost") return json({message: "Connection lost"}, 503);
+    const since = Number(url.searchParams.get("since"));
+    if (current.stage === "failed" || current.stage === "expired" || current.stage === "cancelled") {
+      const state = current.stage === "failed" ? "FAILED" : "CANCELLED";
+      const message = {failed: "I could not verify the case.", expired: "The case expired before the test was confirmed.",
+        cancelled: "The case was cancelled."}[current.stage];
+      return json({...base, state, message, proof: path.endsWith("/proof") ? {message} : undefined, events: []});
+    }
+    if (path.endsWith("/proof")) return json(sample);
+    if (current.stage === "finished") {
+      return json({...sample, server_time: now, events: sample.events.filter(event => event.seq > since)});
+    }
+    const first = sample.events.findIndex(event => event.type === "measurement");
+    const events = current.stage === "first" ? sample.events.slice(0, first + 1) : [];
+    return json({...base, state: current.stage === "first" ? "REPRODUCING" : "QUEUED", queue_place: 2,
+      started_at: current.stage === "first" ? now - 6 : null, events: events.filter(event => event.seq > since)});
+  });
+  return {http, current};
+}
+
+async function until(operation, timeout = 8000) {
+  const limit = Date.now() + timeout;
+  do {
+    const result = await operation();
+    if (result) return result;
+    await sleep(60);
+  } while (Date.now() < limit);
+  assert.fail("Browser condition did not become true.");
+}
+
+async function browser(directory) {
+  const slot = createServer();
+  await new Promise(resolve => slot.listen(0, "127.0.0.1", resolve));
+  const port = slot.address().port;
+  await new Promise(resolve => slot.close(resolve));
+  const child = spawn(exe, ["--headless=new", "--remote-debugging-port=" + port, "--no-first-run", "--disable-sync",
+    "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--no-proxy-server",
+    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+    "--window-size=1280,850", "--user-data-dir=" + directory, "about:blank"],
+  {stdio: ["ignore", "ignore", "pipe"], windowsHide: true});
+  let diagnostics = "";
+  child.stderr.setEncoding("utf8").on("data", data => { diagnostics = (diagnostics + data).slice(-2000); });
+  let ws;
+  try {
+    const pages = await until(async () => {
+      if (child.exitCode !== null) throw new Error("Chromium exited (" + child.exitCode + "). " + diagnostics);
+      try {
+        return await (await fetch("http://127.0.0.1:" + port + "/json/list", {signal: AbortSignal.timeout(1000)})).json();
+      } catch { return false; }
+    }, 16000);
+    ws = new WebSocket(pages.find(page => page.type === "page").webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve, {once: true});
+      ws.addEventListener("error", reject, {once: true});
+    });
+    let serial = 0;
+    const pending = new Map();
+    ws.addEventListener("message", event => {
+      const reply = JSON.parse(event.data);
+      const waiter = pending.get(reply.id);
+      if (!waiter) return;
+      pending.delete(reply.id);
+      if (reply.error) waiter.reject(new Error(reply.error.message));
+      else waiter.resolve(reply.result);
+    });
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      pending.set(++serial, {resolve, reject});
+      ws.send(JSON.stringify({id: serial, method, params}));
+    });
+    const evaluate = async expression => {
+      const response = await send("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true});
+      if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description || expression);
+      return response.result.value;
+    };
+    return {send, evaluate, close: async () => {
+      await Promise.race([send("Browser.close").catch(() => {}), sleep(500)]);
+      ws.close();
+      for (let i = 0; i < 15 && child.exitCode === null; i++) await sleep(100);
+      if (child.exitCode === null) child.kill();
+    }};
+  } catch (error) {
+    ws?.close();
+    child.kill();
+    throw error;
+  }
+}
+
+test("the same page displays real saved case evidence and handles interrupted visits", {skip: !exe, timeout: 100000}, async t => {
+  const evidence = join(root, "..", ".gate3-evidence");
+  mkdirSync(evidence, {recursive: true});
+  const directory = mkdtempSync(join(evidence, "iwy-page-"));
+  const {http, current} = fixtureServer();
+  await new Promise(resolve => http.listen(0, "127.0.0.1", resolve));
+  let tab;
+  try {
+    tab = await browser(directory);
+    const url = "http://127.0.0.1:" + http.address().port;
+    const read = id => tab.evaluate("document.getElementById(" + JSON.stringify(id) + ")?.textContent");
+    const seen = id => tab.evaluate("!!document.getElementById(" + JSON.stringify(id) + ")?.getClientRects().length");
+    const click = id => tab.evaluate("document.getElementById(" + JSON.stringify(id) + ").click()");
+    async function reset() {
+      current.stage = "queued";
+      current.ready = true;
+      current.budget = false;
+      current.rejected = null;
+      const navigation = await tab.send("Page.navigate", {url});
+      assert.equal(navigation.errorText, undefined, "Loopback navigation failed.");
+      await until(() => tab.evaluate("!!document.querySelector('#begin:not(:disabled)')"));
+      const origin = await tab.evaluate("sessionStorage.clear(); performance.timeOrigin");
+      await tab.send("Page.reload");
+      await until(() => tab.evaluate("performance.timeOrigin !== " + origin +
+        " && !!document.querySelector('#begin:not(:disabled)') && !document.getElementById('start').hidden"));
+    }
+    async function start(sample = samples.both_together) {
+      current.sample = sample;
+      await reset();
+      await click("begin");
+      await tab.evaluate("document.querySelector(" + JSON.stringify('[name=day][value="' + sample.reveal.day + '"]') +
+        ").click(); document.querySelector(" + JSON.stringify('[name=choice][value="' + sample.reveal.choice + '"]') + ").click()");
+      await click("submit");
+      await until(() => seen("confirmation"));
+      assert.match(await read("lock"), /…/);
+      await click("confirm");
+      await until(async () => /You're number 2/.test(await read("doing")));
+    }
+    function finish() { current.stage = "finished"; }
+
+    await t.test("measurements arrive individually and resume after a lost connection and refresh", async () => {
+      await start();
+      assert.equal(await read("a"), "—");
+      assert.equal(await read("e"), "");
+      current.stage = "first";
+      await until(() => seen("today-6"));
+      await until(async () => (await read("own-6")) === "✕ broken");
+      assert.equal(await read("today-6"), "");
+      current.stage = "lost";
+      await until(async () => /Connection lost/.test(await read("page-status")));
+      current.stage = "first";
+      await tab.send("Page.reload");
+      await until(async () => (await read("own-6")) === "✕ broken");
+      assert.equal(await read("e"), "");
+      finish();
+      await until(async () => (await read("e")) === "✓ works" && await seen("answer"));
+      await until(async () => /matches/.test(await read("lock-check")));
+      assert.match(await read("frame-3"), /became fragile/);
+      assert.match(await read("frame-6"), /failed/);
+      assert.equal(await read("own-1"), "not needed");
+      await until(async () => /Asha gets 41.60 INR/.test(await read("after")));
+      await click("show-proof");
+      assert.match(await read("proof-body"), /Measured runs.*Seven checks/s);
+      await tab.evaluate("el('proof-drawer').close()");
+      if (process.env.IWY_PAGE_SCREENSHOT) {
+        await tab.evaluate("window.scrollTo(0,0)");
+        const shot = await tab.send("Page.captureScreenshot");
+        writeFileSync(process.env.IWY_PAGE_SCREENSHOT, Buffer.from(shot.data, "base64"));
+      }
+    });
+
+    for (const [type, title] of Object.entries({both_together: "It took both.", your_change: "It was your change.",
+      outside_change: "The outside service changed.", either_one: "Either change breaks it.",
+      cannot_reproduce: "It works today.", not_sure: "Not sure yet."})) {
+      await t.test(title, async () => {
+        await start(samples[type]);
+        finish();
+        await until(async () => await read("verdict") === title);
+        if (type === "outside_change") {
+          await until(() => seen("reply-difference"));
+          assert.ok(await tab.evaluate("el('old-reply').querySelector('mark') !== null"));
+        }
+        if (type === "your_change") {
+          await until(() => seen("repair"));
+          assert.match(await read("notes"), /Fix 1 did not work/);
+          assert.match(await read("frame-3"), /broke here/);
+        }
+        if (type === "not_sure") assert.match(await read("no-fix"), /not recorded/);
+      });
+    }
+
+    await t.test("expired, failed, and cancelled cases offer a next step", async () => {
+      for (const [stage, label] of [["expired", "The case expired."], ["failed", "The case stopped."],
+        ["cancelled", "The case was cancelled."]]) {
+        await start();
+        if (stage === "cancelled") {
+          await click("cancel-live");
+          await until(async () => /Closing the computer/.test(await read("doing")));
+        } else current.stage = stage;
+        await until(async () => await read("verdict") === label && await seen("again"));
+      }
+    });
+
+    await t.test("typed validation, budget, readiness, waking, and both test-selection errors", async () => {
+      await reset();
+      current.waking = true;
+      await tab.send("Page.reload");
+      await until(async () => /waking/.test(await read("page-status")));
+      current.waking = false;
+      await until(() => tab.evaluate("!el('begin').disabled"));
+      await click("begin");
+      await tab.evaluate("document.querySelector('[name=choice][value=typed]').click(); el('typed').value = 'bad'; el('complaint').value = 'invalid test detail';");
+      await click("submit");
+      await until(async () => /Put quotes/.test(await read("typed-error")));
+      await tab.evaluate("document.querySelector('[name=choice][value=number]').click(); el('complaint').value = 'Settle-up stopped';");
+      current.budget = true;
+      await click("submit");
+      await until(async () => /budget/.test(await read("page-status")));
+      current.budget = false;
+      current.ready = false;
+      await click("submit");
+      await until(async () => /unavailable/.test(await read("page-status")));
+      current.ready = true;
+      current.rejected = "model_unavailable";
+      await click("submit");
+      await until(async () => /couldn't be reached/.test(await read("verdict")));
+      await click("again");
+      current.rejected = "complaint_unmatched";
+      await click("submit");
+      await until(async () => /didn't match/.test(await read("verdict")));
+      assert.match(await read("verdict-detail"), /Try:/);
+    });
+
+    await t.test("Gate 2 finish and timed Gate 3 replay remain explicitly recorded", async () => {
+      await reset();
+      const watch = () => tab.evaluate("document.querySelector('#start [data-recorded]').click()");
+      await watch();
+      await until(() => seen("answer"));
+      assert.match(await read("recorded-controls"), /Recorded real run.*99/s);
+      assert.equal(await seen("film-area"), false);
+      assert.equal(await seen("pause"), false);
+      await click("back-live");
+      current.recorded = samples.both_together;
+      await watch();
+      await until(() => seen("speed-eight"));
+      await click("speed-eight");
+      await until(() => seen("answer"), 16000);
+      assert.match(await read("recorded-controls"), /Recorded real run/);
+      assert.equal(await read("e"), "✓ works");
+    });
+
+    await t.test("360px does not scroll the page sideways and keeps the film scrollable", async () => {
+      await click("back-live");
+      await tab.send("Emulation.setDeviceMetricsOverride", {width: 360, height: 800, deviceScaleFactor: 1, mobile: true});
+      await start();
+      await until(() => seen("film-scroll"));
+      assert.ok(await tab.evaluate("document.documentElement.scrollWidth <= innerWidth"));
+      assert.ok(await tab.evaluate("el('film-scroll').scrollWidth > el('film-scroll').clientWidth"));
+      assert.equal(await tab.evaluate("el('film-scroll').tabIndex"), 0);
+      await tab.evaluate("el('film-scroll').focus()");
+      await tab.send("Input.dispatchKeyEvent", {type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9});
+      await tab.send("Input.dispatchKeyEvent", {type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9});
+      assert.ok(await tab.evaluate("document.activeElement !== el('film-scroll')"));
+    });
+  } finally {
+    await tab?.close();
+    http.closeAllConnections();
+    http.close();
+    await sleep(1000);
+    try { rmSync(directory, {recursive: true, force: true, maxRetries: 5, retryDelay: 300}); }
+    catch (error) { if (error.code !== "EBUSY" && error.code !== "EPERM") throw error; }
+  }
+});

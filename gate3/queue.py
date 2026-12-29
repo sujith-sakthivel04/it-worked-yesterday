@@ -27,9 +27,10 @@ CLEANUP_LIMIT = 5
 
 
 class QueueError(ValueError):
-    def __init__(self, status, message):
+    def __init__(self, status, message, *, field=None):
         super().__init__(message)
         self.status = status
+        self.field = field
 
 
 class Queue:
@@ -164,7 +165,8 @@ class Queue:
                                message="I will check the settle-up balances. Does that match your complaint?")
                 else:
                     self.close(db, case_id, "NOT_SURE", {"message": failure or
-                               "I could not match that complaint to the supported settle-up test."})
+                               "I could not match that complaint to the supported settle-up test.",
+                               "reason": "model_unavailable" if failure else "complaint_unmatched"})
 
     def get(self, db, case_id):
         row = db.execute("SELECT * FROM jobs WHERE id=?", (case_id,)).fetchone()
@@ -266,10 +268,15 @@ class Queue:
             if row["state"] == "CONFIRMING":
                 place = len(waiting) + 1
             result = {"id": case_id, "state": row["state"], "lock_code": row["lock_code"], "queue_place": place,
+                      "started_at": row["started"], "server_time": self.clock(),
                       "test": "settle_total" if row["state"] not in ("LISTENING", "NOT_SURE") else None}
+            if row["state"] == "CONFIRMING":
+                result["confirm_by"] = row["created"] + CONFIRM_SECONDS
             if row["closed"] is not None:
                 terminal = json.loads(row["result"])
-                result.update(reveal=json.loads(row["selection"]), message=terminal["message"])
+                result.update(reveal=json.loads(row["selection"]), message=terminal["message"], complaint=row["complaint"])
+                if "reason" in terminal:
+                    result["reason"] = terminal["reason"]
                 if proof:
                     result["proof"] = terminal
                 else:

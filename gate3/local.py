@@ -12,9 +12,11 @@ from tempfile import TemporaryDirectory
 
 import uvicorn
 
+from gate2.case import qualified
 from gate2.fixtures import digest, encode, reply
-from gate2.run import PATIENT_FILES, REPO
+from gate2.run import EVIDENCE as GATE2_EVIDENCE, PATIENT_FILES, REPO
 from gate3.queue import Queue
+from gate3.recorded import from_gate2
 from gate3.runtime import Runtime, Supervisor, load_recorded
 from gate3.scenario import DAYS, PINS, record
 from gate3.web import create_app
@@ -127,8 +129,18 @@ def local_app(root, snapshots):
     queue, model = Queue(root / "queue.sqlite", daily=100, budget=20_000_000), LocalModel()
     runtime = Runtime(queue, lambda: box, model, partial(LocalLab, root, snapshots), baseline,
                       (REPO / "patient/trip_kitty/reader.py").read_text(encoding="utf-8"), hold=lambda *_: None)
-    return create_app(queue, model, Supervisor(runtime.work), local=True,
-                      recorded=lambda: load_recorded(REPO / ".gate3-evidence/recorded.json"))
+    return create_app(queue, model, Supervisor(runtime.work), local=True, recorded=local_recording)
+
+
+def local_recording():
+    saved = load_recorded(REPO / ".gate3-evidence/recorded.json")
+    if saved:
+        return saved
+    for path in sorted(GATE2_EVIDENCE.glob("case-*.json")):
+        case = load_recorded(path)
+        if case and qualified(case):
+            return from_gate2(case)
+    return None
 
 
 def main():

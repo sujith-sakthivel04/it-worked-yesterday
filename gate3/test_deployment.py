@@ -76,7 +76,7 @@ raise SystemExit(serve(root, host='127.0.0.1', port=int(sys.argv[2])))
                     sleep(.15)
             with opener.open(base, timeout=2) as page:
                 assert b"It Worked Yesterday" in page.read()
-            with opener.open(base + "/test.js", timeout=2) as script:
+            with opener.open(base + "/app.js", timeout=2) as script:
                 assert script.headers["Content-Security-Policy"]
             assert json.loads((private / "http-startup.json").read_text())["error"] is None
         finally:

@@ -15,6 +15,8 @@ NOTES = ("Morning copy", "Notes edited", "Late morning copy", "Packing note", "M
 DAYS = {"monday": CHECKPOINTS, "tuesday": SETTINGS}
 PINS = {"monday": VERSIONS, "tuesday": (VERSIONS[0],) * 6}
 CHOICES = ("unchanged", "number", "renamed", "not_recorded", "typed")
+CHOICE_NAMES = ("Same as before", "The reference arrives as a number", "A field was renamed",
+                "Nothing was recorded", "Type your own value")
 EXAMPLES = (
     "Settle-up worked before, now it crashes.",
     "Please check how much Asha and Dev owe.",
@@ -55,6 +57,11 @@ def public_days():
         {"position": i, "time": at, "note": note}
         for i, (at, note) in enumerate(zip(TIMES, NOTES, strict=True), 1)
     ]} for name in DAYS]
+
+
+def public_replies():
+    return [{"id": choice, "label": name, "reply": service_reply(choice, "null")}
+            for choice, name in zip(CHOICES, CHOICE_NAMES, strict=True)]
 
 
 def lock_choice(day, choice, raw, *, salt=None):

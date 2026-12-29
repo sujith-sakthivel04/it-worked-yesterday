@@ -5,7 +5,7 @@ from time import monotonic
 from core_logic import investigate
 from gate2.adapter import rejection
 from gate2.case import MAX_ATTEMPTS, batch_result, repair_history
-from gate2.fixtures import PROOFS
+from gate2.fixtures import PROOFS, TEST
 from gate3.scenario import sensitive
 from gate3.trial import SIGNATURES
 
@@ -46,9 +46,9 @@ class Investigator:
         self.emit("state", state=state, message=message)
         self.check()
 
-    def opened_probe(self):
+    def opened_probe(self, position):
         self.opened += 1
-        self.emit("computers", opened=self.opened)
+        self.emit("computers", opened=self.opened, position=position + 1)
         self.check()
 
     def read(self, position, index):
@@ -79,7 +79,7 @@ class Investigator:
             return
         self.check()
         with self.lab.open(self.checkpoints[position]) as probe:
-            self.opened_probe()
+            self.opened_probe(position)
             for index in indices:
                 self.check()
                 record = self.recordings[index]
@@ -89,6 +89,7 @@ class Investigator:
                 self.send_measurement(position, index, self.cache[key])
                 if position == self.today and index == self.today and self.cache[key]["result"] != "F":
                     break
+        self.emit("computer_closed", position=position + 1)
 
     def observe(self, position, index, probe):
         recording = self.recordings[index]
@@ -136,7 +137,9 @@ class Investigator:
             message += (" The repair passed all seven checks and preserved today's work." if outcome.get("checks")
                         else " I did not find a repair that passed every check.")
         elif name == "outside_change":
-            details["reply_difference"] = differences(recordings[decision["old_reply"]].payload, recordings[-1].payload)
+            old, new = recordings[decision["old_reply"]].payload, recordings[-1].payload
+            details["reply_difference"] = differences(old, new)
+            details["replies"] = {"old": old, "new": new}
         elif name == "not_sure":
             details["missing_evidence"] = ("Today's reply was not recorded." if recordings[-1] is None else
                                            "One or more required runs could not be verified.")
@@ -198,8 +201,9 @@ class Investigator:
                 args.update(key=key, previous=previous, library=library, signature=signature)
             self.phase("PROVING", "I am checking the repair on a clean copy of today.")
             with self.lab.open(self.checkpoints[self.today]) as probe:
-                self.opened_probe()
+                self.opened_probe(self.today)
                 proof = probe.run("prove" if adapter else "settings_proof", args)
+            self.emit("computer_closed", position=self.today + 1)
             self.check()
             checks = proof.get("checks", {})
             same = proof.get("fingerprint_unchanged") is True
@@ -216,6 +220,7 @@ class Investigator:
             if not failed:
                 self.emit("fixed_grid", cells=["P", "P"])
                 return {"checks": {key: checks[key] for key in required}, "fixed_cells": ["P", "P"],
+                        "balances_cents": TEST["balances_cents"],
                         "fix": {"kind": "adapter"} if adapter else {"kind": "setting", "key": candidate[0], "value": candidate[1]}}
             self.phase("FIXING", "I am trying another narrow repair.")
         return {}

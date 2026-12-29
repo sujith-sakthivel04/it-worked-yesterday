@@ -1,6 +1,6 @@
 """Public recording projection. Internal connector identifiers never enter it."""
 
-from gate2.fixtures import digest, encode
+from gate2.fixtures import TEST, digest, encode
 from gate3.investigate import MESSAGES
 from gate3.scenario import sensitive
 
@@ -24,6 +24,10 @@ def from_gate2(value):
               "fixed_cells": ["P", "P"] if value["proofs"]["old_reply"] and value["proofs"]["new_reply"] else [],
               "seconds": value["seconds"], "attempts": value["attempts"], "opened": value["closed_metrics"]["forks"],
               "measurements": []}
+    if value.get("complaint"):
+        result["complaint"] = value["complaint"]
+    if all(value["proofs"].values()) and result["fixed_cells"] == ["P", "P"]:
+        result["balances_cents"] = TEST["balances_cents"]
     positions = {row["checkpoint"]: index for index, row in enumerate(value["checkpoints"], 1)}
     for row in value["pairs"].values():
         result["measurements"].append({"position": positions[row["checkpoint"]],

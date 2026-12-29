@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from gate3.queue import QueueError
 from gate3.recorded import scrub
-from gate3.scenario import CHOICES, DAYS, EXAMPLES, public_days, sensitive, typed_value
+from gate3.scenario import CHOICES, DAYS, EXAMPLES, public_days, public_replies, sensitive, typed_value
 
 BODY_LIMIT = 1024
 COMPLAINT_LIMIT = 320
@@ -22,7 +22,7 @@ ASSETS = Path(__file__).parent
 COOKIE = "iwy_visitor"
 HEADERS = {
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
                                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -101,22 +101,28 @@ def create_app(queue, model, supervisor, *, local=False, public_origin=None, rea
     @app.exception_handler(QueueError)
     async def error(_request, exc):
         result = {"message": str(exc)}
+        if exc.field:
+            result["field"] = exc.field
         if exc.status == 429:
             result["recorded"] = "/api/recorded"
         return JSONResponse(result, status_code=exc.status)
 
     @app.get("/", response_class=HTMLResponse)
     def home():
-        page = (ASSETS / "test.html").read_text(encoding="utf-8")
-        return page.replace("<!-- mode -->", "<p><strong>LOCAL TEST</strong></p>" if local else "")
+        page = (ASSETS / "index.html").read_text(encoding="utf-8")
+        return page.replace("<!-- mode -->", '<span class="mode">LOCAL TEST</span>' if local else "")
 
-    @app.get("/test.js")
+    @app.get("/app.js")
     def script():
-        return Response((ASSETS / "test.js").read_text(encoding="utf-8"), media_type="application/javascript")
+        return Response((ASSETS / "app.js").read_text(encoding="utf-8"), media_type="application/javascript")
 
-    @app.get("/test.css")
+    @app.get("/app.css")
     def style():
-        return Response((ASSETS / "test.css").read_text(encoding="utf-8"), media_type="text/css")
+        return Response((ASSETS / "app.css").read_text(encoding="utf-8"), media_type="text/css")
+
+    @app.get("/icon.svg")
+    def icon():
+        return Response((ASSETS / "icon.svg").read_text(encoding="utf-8"), media_type="image/svg+xml")
 
     @app.get("/api/health")
     def health():
@@ -124,7 +130,7 @@ def create_app(queue, model, supervisor, *, local=False, public_origin=None, rea
 
     @app.get("/api/days")
     def days():
-        return {"days": public_days(), "examples": EXAMPLES}
+        return {"days": public_days(), "replies": public_replies(), "examples": EXAMPLES}
 
     @app.post("/api/cases", status_code=201)
     async def create(request: Request):
@@ -143,7 +149,7 @@ def create_app(queue, model, supervisor, *, local=False, public_origin=None, rea
                 if type(parsed) is str and sensitive(parsed, secret):
                     raise ValueError("Use a made-up reference without private details.")
             except ValueError as exc:
-                raise QueueError(422, str(exc)) from None
+                raise QueueError(422, str(exc), field="typed") from None
         elif raw is not None:
             raise QueueError(422, "Provide a typed value only for the typed reply.")
         if not ready() or not queue.ready():

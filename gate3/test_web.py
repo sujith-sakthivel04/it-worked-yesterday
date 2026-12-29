@@ -107,7 +107,8 @@ def test_browser_api_hides_choice_until_terminal_and_publishes_real_event_shapes
     events = proof["events"]
     assert client.get(case_path + f"?since={events[-2]['seq']}").json()["events"] == events[-1:]
     kinds = {row["type"] for row in events}
-    assert {"grid", "measurement", "fix_attempt", "proof_check", "computers", "fixed_grid"} <= kinds
+    assert {"grid", "measurement", "fix_attempt", "proof_check", "computers", "computer_closed", "fixed_grid"} <= kinds
+    assert all(1 <= row["position"] <= 6 for row in events if row["type"] == "computers")
     assert any(row["type"] == "measurement" and row["signature"] == "reference:string_type" for row in events)
     lanes = [(row["position"], row["lane"]) for row in events if row["type"] == "measurement"]
     assert len(lanes) == len(set(lanes)) and (2, "own") in lanes
