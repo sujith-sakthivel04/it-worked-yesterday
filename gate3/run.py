@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from gate1.sprites import DENY_NETWORK, GateError
 from gate2.case import qualified
+from gate2.diagnostics import RemoteError
 from gate2.fixtures import digest, encode
 from gate2.lab import CONTROLLER, PATIENT, PYTHON, ROOT, entry, verify_isolated
 from gate2.run import BOOTSTRAP, CONTROLLER_FILES, EVIDENCE as GATE2_EVIDENCE, PATIENT_FILES, REPO, Host, child_policy, write_metadata
@@ -138,7 +139,7 @@ class Deployment(Host):
     def gate3(self, *args, timeout=8):
         payload = json.loads(self.api.exec(CONTROLLER, entry("gate3.live", *args, python=PYTHON), timeout=timeout))
         if isinstance(payload, dict) and "error" in payload:
-            raise GateError("The controller could not complete the operation.")
+            raise RemoteError(payload["error"])
         return payload
 
     def setup(self, folder, ttl_hours):
@@ -162,22 +163,24 @@ class Deployment(Host):
             if len(names) > 1 or names & {CONTROLLER, PATIENT}:
                 raise GateError("The three-Sprite topology cannot be reserved.")
             self.prepare_sprite(CONTROLLER, SERVICE_SOURCE, "controller")
-            self.prepare_sprite(PATIENT, PATIENT_SOURCE, "patient")
-            with self.step("setup.python_environments"):
-                self.api.exec(PATIENT, ["sh", "-c", BOOTSTRAP, "bootstrap", ROOT], timeout=300)
+            with self.step("setup.controller.python_environment"):
                 self.api.exec(CONTROLLER, ["sh", "-c",
                     'set -eu; cd "$1"; python3 -m venv env; env/bin/python -m pip install --disable-pip-version-check '
                     'fastapi==0.119.1 uvicorn==0.38.0 pydantic==2.14.4', "bootstrap", ROOT], timeout=180)
+            # Check Box before paying for the patient.
+            with self.step("setup.verify_box_baseline"):
+                baseline = self.gate3("baseline", folder, namespace, timeout=180)
+                if not isinstance(baseline, dict) or set(baseline) != {"id", "sha256"}:
+                    raise GateError("The verified historical recording was not returned.")
+            self.prepare_sprite(PATIENT, PATIENT_SOURCE, "patient")
+            with self.step("setup.patient.python_environment"):
+                self.api.exec(PATIENT, ["sh", "-c", BOOTSTRAP, "bootstrap", ROOT], timeout=300)
             self.prepare_days()
             with self.step("setup.patient_isolation"):
                 self.api.request("POST", self.api.path(PATIENT) + "/policy/network", DENY_NETWORK)
                 self.api.wait_running(PATIENT)
                 verify_isolated(self.api, PATIENT)
                 self.api.stop(PATIENT)
-            with self.step("setup.verify_box_baseline"):
-                baseline = self.gate3("baseline", folder, namespace, timeout=60)
-                if not isinstance(baseline, dict) or set(baseline) != {"id", "sha256"}:
-                    raise GateError("The verified historical recording was not returned.")
             with self.step("setup.controller_worker"):
                 policy = {**child_policy(), "description": "It Worked Yesterday Gate 3 controller",
                           "ttl": ttl_hours * 3600, "max_sprites": case_budget // CASE_ESTIMATE * 14}

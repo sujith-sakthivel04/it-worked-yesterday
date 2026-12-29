@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -38,15 +38,24 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def find_connector(name):
-    lookup = subprocess.run(["sprite-env", "connectors", "find", name],
-                            capture_output=True, timeout=15)
-    try:
-        info = json.loads(lookup.stdout)
-    except ValueError:
-        raise ConnectorError("connector_discovery_failed") from None
-    if not isinstance(info, dict):
-        raise ConnectorError("connector_discovery_failed")
-    return info
+    # The lookup is read-only, so a Sprite that has just woken gets another try.
+    problem = "connector_discovery_failed"
+    for attempt in range(3):
+        if attempt:
+            sleep(1)
+        try:
+            lookup = subprocess.run(["sprite-env", "connectors", "find", name],
+                                    capture_output=True, timeout=15)
+            info = json.loads(lookup.stdout)
+        except subprocess.TimeoutExpired:
+            problem = "connector_lookup_timed_out"
+        except ValueError:
+            problem = "connector_discovery_failed"
+        else:
+            if isinstance(info, dict):
+                return info
+            problem = "connector_discovery_failed"
+    raise ConnectorError(problem)
 
 
 def connected_gateway(info):

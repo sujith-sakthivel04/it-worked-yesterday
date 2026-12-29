@@ -8,11 +8,13 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from time import time
+from time import sleep, time
 
+from gate1.connectors import ConnectorError
 from gate1.sprites import Sprites
 from gate2.case import Store
 from gate2.controller import WorkerBusy, atomic_json, keep_awake, single_worker, token_at
+from gate2.diagnostics import error_record
 from gate2.fixtures import encode, reply
 from gate2.lab import Lab, PROBE_PREFIX, Probe, ROOT, TOKEN_PATH
 from gate2.services import Box, Groq
@@ -105,6 +107,23 @@ def export(root, case_id, offset):
     return chunk(snapshot.read_bytes(), offset)
 
 
+def baseline(folder, namespace):
+    if not re.fullmatch(r"[a-f0-9]{12}", namespace):
+        raise ValueError("Invalid setup identifier.")
+    for last in (False, True):
+        try:
+            box = Box(folder)
+            saved = record(box, f"iwy-gate3-{namespace}-history.json", reply("string"))
+            break
+        except ConnectorError:
+            if last:
+                raise
+            sleep(2)
+    if retrieve(box, saved).payload != reply("string"):
+        raise ValueError("The historical recording did not match.")
+    return saved
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("preflight", "seal", "worker", "baseline", "export"))
@@ -123,20 +142,13 @@ def main():
                 runtime, _ = open_runtime(HOME)
                 runtime.work()
         elif opts.action == "baseline":
-            folder, namespace = opts.args
-            if not re.fullmatch(r"[a-f0-9]{12}", namespace):
-                raise ValueError
-            box = Box(folder)
-            entry = record(box, f"iwy-gate3-{namespace}-history.json", reply("string"))
-            if retrieve(box, entry).payload != reply("string"):
-                raise ValueError
-            print(encode(entry).decode())
+            print(encode(baseline(*opts.args)).decode())
         else:
             case_id, offset = opts.args
             print(encode(export(HOME, case_id, int(offset))).decode())
-    except Exception:
-        print('{"error":"The controller could not complete the operation."}', flush=True)
-        return 2
+    except Exception as exc:
+        print(encode({"error": error_record("controller." + opts.action, exc)}).decode(), flush=True)
+        return 0 if opts.action != "worker" else 2  # The caller reads the safe error record.
     return 0
 
 

@@ -12,6 +12,7 @@ from urllib.request import ProxyHandler, build_opener
 
 import pytest
 
+from gate1 import connectors
 from gate1.sprites import GateError
 from gate3 import live, run
 from gate3.queue import CASE_ESTIMATE, GATE_CAP
@@ -203,3 +204,77 @@ def test_probe_name_collision_has_distinct_names_and_cleanup(tmp_path, monkeypat
     assert one not in platform.sprites and two in platform.sprites
     second.cleanup()
     assert two not in platform.sprites
+
+
+@pytest.mark.parametrize("bad, reason", [("timeout", "connector_lookup_timed_out"), (b"", "connector_discovery_failed")])
+def test_connector_lookup_retries_then_reports_a_safe_reason(monkeypatch, bad, reason):
+    calls = []
+    good = subprocess.CompletedProcess([], 0, b'{"match":"connected"}')
+    answers = []
+
+    def lookup(command, **options):
+        calls.append(command)
+        answer = answers.pop(0)
+        if answer == "timeout":
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        return answer if answer is good else subprocess.CompletedProcess([], 1, answer)
+
+    monkeypatch.setattr(connectors.subprocess, "run", lookup)
+    monkeypatch.setattr(connectors, "sleep", lambda _: None)
+    answers[:] = [bad, good]
+    assert connectors.find_connector("box") == {"match": "connected"} and len(calls) == 2
+    answers[:] = [bad] * 3
+    with pytest.raises(connectors.ConnectorError, match=reason):
+        connectors.find_connector("box")
+    assert len(calls) == 5
+
+
+def test_box_baseline_retries_once_and_the_operator_sees_the_reason(tmp_path, monkeypatch, capsys):
+    files, uploads = {}, []
+
+    class Box:
+        def __init__(self, folder):
+            assert folder == "0"
+
+        def upload(self, name, blob):
+            uploads.append(name)
+            if len(uploads) in failing:
+                raise connectors.ConnectorError("connector_http_503")
+            files["7"] = blob
+            return "7"
+
+        def download(self, file_id):
+            return files[file_id]
+
+    monkeypatch.setattr(live, "Box", Box)
+    monkeypatch.setattr(live, "sleep", lambda _: None)
+    monkeypatch.setattr(sys, "argv", ["-c", "baseline", "0", "a" * 12])
+    failing = {1}
+    assert live.main() == 0 and set(json.loads(capsys.readouterr().out)) == {"id", "sha256"}
+    assert len(uploads) == 2 and len(set(uploads)) == 1
+    failing = {3, 4}
+    assert live.main() == 0
+    platform = Platform()
+    reply = capsys.readouterr().out.encode()
+    monkeypatch.setattr(platform, "exec", lambda *_a, **_k: reply, raising=False)
+    deployment = run.Deployment("fixture-token", api_factory=lambda _: platform, evidence=tmp_path)
+    with pytest.raises(GateError, match="connector_http_503"):
+        deployment.gate3("baseline", "0", "a" * 12)
+
+
+def test_box_is_checked_before_the_patient_is_created(tmp_path, monkeypatch):
+    platform = Platform()
+    platform.sprites.clear()
+    deployment = run.Deployment("fixture-token", api_factory=lambda _: platform, evidence=tmp_path)
+    created = []
+
+    def gate3(action, *_args, **_kwargs):
+        assert action == "baseline"
+        raise GateError("box unavailable")
+
+    monkeypatch.setattr(platform, "exec", lambda *_a, **_k: b"", raising=False)
+    monkeypatch.setattr(deployment, "prepare_sprite", lambda name, *_args: created.append(name))
+    monkeypatch.setattr(deployment, "gate3", gate3)
+    with pytest.raises(GateError, match="box unavailable"):
+        deployment.setup("0", 6)
+    assert created == [run.CONTROLLER]
