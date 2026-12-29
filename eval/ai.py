@@ -10,6 +10,18 @@ from gate2.services import MODEL
 from gate3.investigate import MESSAGES, differences
 
 
+RULE = """Trip Kitty is a small travel-expense app. Its settle-up page reads an exchange-rate reply from an outside service.
+Settle-up worked earlier today. You see only what changed since the first copy of the day: the Pydantic version ("library"), the app settings and the service's reply. An empty list or null means no change. You cannot run anything.
+Choose the most likely state of settle-up now:
+your_change: the user's change breaks it with either reply.
+outside_change: the new reply breaks the old app, and today's app still works with the old reply.
+both_together: each change works alone, but the two together break it.
+either_one: the user's change breaks it alone, and the new reply also breaks it alone.
+cannot_reproduce: settle-up still works today.
+not_sure: the evidence is missing or is not enough to tell.
+Return exactly one JSON object with a "verdict" key and one of these six names."""
+
+
 def changes(case):
     pins, currencies, replies = inputs(case)
     initial = {"notice": NOTICES[0], "currency": currencies[0]}
@@ -23,8 +35,7 @@ def changes(case):
 
 def ask(changeset):
     _, base = connectors.groq_connector()
-    rule = ('For the Trip Kitty settle-up case, classify the cause from these differences alone. '
-            'Return exactly one JSON object with a "verdict" key and one of these values: ' + ", ".join(MESSAGES) + ".")
+    rule = RULE
     payload = {
         "model": MODEL, "max_completion_tokens": 1024, "reasoning_effort": "low", "include_reasoning": False,
         "response_format": {"type": "json_object"},
@@ -45,8 +56,10 @@ def main():
         if not isinstance(changeset, dict) or set(changeset) != {"library", "settings", "reply"}:
             raise ValueError
         result = {"verdict": ask(changeset)}
-    except (IndexError, KeyError, TypeError, ValueError, connectors.ConnectorError):
-        result = {"error": "The difference-only request did not return a usable verdict."}
+    except connectors.ConnectorError as exc:
+        result = {"error": "The difference-only request did not return a usable verdict.", "reason": str(exc)}
+    except (IndexError, KeyError, TypeError, ValueError):
+        result = {"error": "The difference-only request did not return a usable verdict.", "reason": "unusable_answer"}
     print(encode(result).decode())
 
 

@@ -46,7 +46,7 @@ Before creating the patient, setup checks the requested lifetime using a read-on
 
 SQLite resets the daily limit in UTC, retains the total budget across days, and refunds cases that close before starting. Test selection has a separate limit of 40 requests per UTC day. Failed probe cleanup backs off and stops admissions after five failures. Operator cleanup remains available. A probe denied for credit or plan limits leaves the verdict unverified and offers the recorded case.
 
-`ask-ai` runs the difference-only comparison through the controller connector. It makes one inference attempt per case in `eval/cases.json` and does not create probes. The synthetic offline evaluation is available with `python -m eval.run`.
+`ask-ai` runs the difference-only comparison through the controller connector. It asks once per case in `eval/cases.json`, waits between questions, asks again only when Groq reports its rate limit, and does not create probes. It takes about five minutes. The synthetic offline evaluation is available with `python -m eval.run`.
 
 Setup imports and constructs the service under the normal exec user before replacing HTTP. Fly documents the default image user for commands. Its service API does not explicitly guarantee the same effective UID, so startup writes a private UID and error code. Failed startup saves only those fields to the evidence folder before teardown. [Sprite creation](https://docs.fly.io/sprites/api/2026-12-01/sprites/create-a-sprite) · [Service process options](https://docs.fly.io/sprites/api/2026-12-01/services/create-or-replace-a-service)
 

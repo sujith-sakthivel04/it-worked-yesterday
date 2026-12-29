@@ -25,6 +25,8 @@ from gate3.recorded import encoded_record, from_gate2
 from gate3.scenario import DAYS, PINS
 from gate3.startup import ERRORS, LOG, PREFIX
 
+AI_PAUSE = 12  # seconds between comparison questions, to stay under the free per-minute limit
+
 EVIDENCE = REPO / ".gate3-evidence"
 GATE2_CASES = ("3f3f0614244c", "a17728df95ff", "50a663657461")
 SETUP_SECONDS = 600
@@ -156,11 +158,18 @@ class Deployment(Host):
             self.upload(CONTROLLER, path, (REPO / path).read_bytes())
         answers = []
         for case in cases:
-            try:
-                raw = self.api.exec(CONTROLLER, entry("eval.ai", encode(changes(case)).decode(), python=PYTHON), timeout=115)
-                result = json.loads(raw)
-            except (GateError, ValueError):
-                result = {"error": "The difference-only request did not complete."}
+            for attempt in range(3):
+                if answers or attempt:
+                    sleep(30 * attempt or AI_PAUSE)
+                try:
+                    raw = self.api.exec(CONTROLLER, entry("eval.ai", encode(changes(case)).decode(), python=PYTHON), timeout=115)
+                    result = json.loads(raw)
+                except (GateError, ValueError):
+                    result = {"error": "The difference-only request did not complete."}
+                # Retry only when no answer arrived. A wrong answer is never asked again.
+                if result.get("reason") != "connector_http_429":
+                    break
+            print(f"{len(answers) + 1}/{len(cases)} {case['id']}: {result.get('verdict') or result.get('reason', 'no_answer')}", flush=True)
             answers.append({"id": case["id"], "expected": case["expected"], **result})
         counts = {"right": sum(item.get("verdict") == item["expected"] for item in answers),
                   "wrong": sum("verdict" in item and item["verdict"] != item["expected"] for item in answers),

@@ -36,3 +36,39 @@ def test_ai_baseline_sends_only_differences_and_rejects_unusable_answer(monkeypa
         ai.ask(delta)
     assert len(requests) == 2
     assert json.loads(requests[0]["messages"][1]["content"]) == delta
+
+
+def test_ai_baseline_waits_and_repeats_only_a_rate_limited_question(monkeypatch, capsys):
+    from gate3 import run as deployment
+
+    waits, calls = [], []
+    replies = [{"error": "x", "reason": "connector_http_429"}, {"verdict": "not_sure"},
+               {"error": "x", "reason": "unusable_answer"}]
+
+    class Api:
+        def exec(self, *args, **kwargs):
+            calls.append(args)
+            return json.dumps(replies.pop(0))
+
+    target = object.__new__(deployment.Deployment)
+    target.api = Api()
+    target.owned = lambda: None
+    target.upload = lambda *args: None
+    fixed = cases.load()[:2]
+    monkeypatch.setattr(cases, "load", lambda: fixed)
+    monkeypatch.setattr(deployment, "make_directories", lambda *args: None)
+    monkeypatch.setattr(deployment, "sleep", waits.append)
+    target.ask_ai()
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert len(calls) == 3 and waits == [30, deployment.AI_PAUSE]
+    assert result["counts"] == {"right": 0, "wrong": 1, "unable": 1}
+
+
+def test_ai_baseline_reports_a_safe_reason(monkeypatch, capsys):
+    def refuse(delta):
+        raise connectors.ConnectorError("connector_http_429")
+
+    monkeypatch.setattr(ai, "ask", refuse)
+    monkeypatch.setattr(ai.sys, "argv", ["ai", '{"library":null,"settings":[],"reply":[]}'])
+    ai.main()
+    assert json.loads(capsys.readouterr().out)["reason"] == "connector_http_429"
