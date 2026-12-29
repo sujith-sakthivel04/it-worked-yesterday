@@ -5,6 +5,7 @@ from contextlib import closing
 import json
 import re
 import sqlite3
+from subprocess import TimeoutExpired
 from time import monotonic, time
 
 from core_logic import combine, investigate
@@ -17,6 +18,27 @@ from gate2.fixtures import CHECKPOINTS, PROOFS, REPLY_NAMES, REPLY_PATH, SIGNATU
 STATES = ("LISTENING", "CONFIRMING", "FREEZING", "REPRODUCING", "SCANNING", "COMPARING", "FIXING", "PROVING")
 TERMINAL = {"CLOSED", "CANNOT_REPRODUCE", "NOT_SURE", "FAILED", "CANCELLED"}
 MAX_ATTEMPTS = 6
+ATTEMPT_RESULTS = {
+    "not allowed: Raise": "Rejected before running: raise is not allowed. Do not validate. Pass unusual values to original_read_rate, which rejects them.",
+    "not allowed: import": "Rejected before running: the only import allowed is: from .reader import read_rate as original_read_rate",
+    "not allowed: attribute": "Rejected before running: the only method allowed is .get on a local name. Copy with dict(payload).",
+    "not allowed: private or reserved local name": "Rejected before running: a local name starts with an underscore or reuses a built-in name.",
+    "not allowed: keyword": 'Rejected before running: keyword arguments are not allowed. Copy with dict(payload), then assign copy["reference"].',
+    "adapter length limit": "Rejected before running: the code is longer than 15 lines or 1200 characters.",
+    "new_reply": "Ran, but new_reply still failed with reference:string_type. The value was not converted before original_read_rate was called.",
+    "old_reply": "Ran, but old_reply stopped working.",
+    "reject_invalid": "Ran, but an invalid reference was accepted.",
+    "expected JSON code string": "No valid JSON reply with a code string was received.",
+    "proposal_interrupted": "The attempt was interrupted before its result was recorded.",
+}
+
+
+def attempt_result(check):
+    if check in ATTEMPT_RESULTS:
+        return ATTEMPT_RESULTS[check]
+    if check in PROOFS or check == "fingerprint":
+        return f"Ran, but the {check} check failed."
+    return f"Rejected before running: {check}"
 
 
 class Store:
@@ -253,21 +275,29 @@ class Case:
             return
         verdict = self.data["verdict"]
         replies = self.recordings()
-        feedback = attempts[-1]["failed_check"] if attempts else None
-        attempt = {"number": len(attempts) + 1, "failed_check": "proposal_interrupted"}
+        failed = [row for row in attempts if row["failed_check"] is not None]
+        earlier_attempts = [{"code": row.get("code", "")[:1200], "result": attempt_result(row["failed_check"])}
+                            for row in failed[-3:]]
+        attempt = {"number": len(attempts) + 1, "failed_check": "proposal_interrupted", "code": ""}
         attempts.append(attempt)
         self.store.save(self.id, self.state, self.data)
         try:
             source = self.model.propose(self.original, replies[verdict["old_reply"]], replies[-1],
-                                        self.data["failure_signature"], feedback)
-        except (ConnectorError, TypeError, ValueError, KeyError, IndexError) as exc:
+                                        self.data["failure_signature"], earlier_attempts)
+        except (ConnectorError, TimeoutExpired, OSError, TypeError, ValueError, KeyError, IndexError) as exc:
             self.data.setdefault("errors", []).append(error_record("FIXING", exc, self.secret))
             source = None
-        rule = rejection(source)
-        if rule is None and self.secret and self.secret in source:
+        if isinstance(source, str) and self.secret and self.secret in source:
+            attempt["code"] = "[redacted]"
             rule = "not allowed: credential"
+        else:
+            source = source if isinstance(source, str) and source.strip() else None
+            attempt["code"] = source or ""
+            rule = rejection(source)
         if rule:
             attempt["failed_check"] = rule
+        self.store.save(self.id, self.state, self.data)
+        if rule:
             self.advance("FIXING", "An adapter must stay inside the allowlist.", "Checked Groq's proposal before execution.",
                          f"The adapter was rejected. {rule}.")
             return

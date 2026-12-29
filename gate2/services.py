@@ -8,6 +8,15 @@ from gate1 import connectors
 from gate2.fixtures import digest, encode
 
 MODEL = "openai/gpt-oss-20b"
+ADAPTER_SYSTEM_MESSAGE = """You repair a Python app by writing one small adapter. The adapter must make the app accept new_reply and keep accepting old_reply, without changing the original reader.
+Return exactly one JSON object of the form {"code": "..."} with the Python source in "code". No Markdown.
+A strict checker reads the code before it runs. The code must have exactly two top-level statements:
+1. from .reader import read_rate as original_read_rate
+2. def read_rate(payload): with no annotations and no decorators
+Inside the function use only assignments to plain local names, if, return, comparisons, and/or/not, dict literals and constants. The only calls allowed are dict, type, isinstance, str, original_read_rate, and .get on a local name. The only subscript key allowed is "reference". At most 15 lines.
+Local names must not start with an underscore. To copy the payload, use dict(payload), because .copy() is not allowed. Never use raise, try, import, loops, comprehensions, f-strings, regular expressions or any other call. Do not write your own validation. original_read_rate already rejects bad values, so pass every value you do not convert to it unchanged.
+Compare old_reply with new_reply to find the field whose type changed. Copy the payload, convert only that field and only when it has the new type, then return original_read_rate(copy). True and False are not numbers here and must reach original_read_rate unchanged.
+If earlier_attempts is present, those programs failed for the reason given. Fix that reason and do not repeat them."""
 
 
 class Box:
@@ -57,23 +66,17 @@ class Groq:
     def choose(self, complaint):
         return connectors.choose_test("groq", MODEL, complaint)["test"]
 
-    def propose(self, original, old, new, failure, feedback):
+    def propose(self, original, old, new, failure, earlier_attempts):
         _, base = connectors.groq_connector()
-        system = (
-            'Return exactly one JSON object of the form {"code": "..."} with the Python source in "code". '
-            "No Markdown. At most 15 lines. "
-            "Import from .reader import read_rate as original_read_rate and define read_rate(payload). "
-            "Use only ordinary conditionals, dict, type, isinstance, str, int, bool, and dict.get. "
-            "Preserve the reader's validation and delegate to original_read_rate. No other imports or capabilities."
-        )
         evidence = {"original_reader": original, "old_reply": old, "new_reply": new, "failure_signature": failure}
-        if feedback:
-            evidence["failed_check"] = feedback
+        if earlier_attempts:
+            evidence["earlier_attempts"] = earlier_attempts
         payload = {"model": MODEL, "max_completion_tokens": 2048, "reasoning_effort": "low", "include_reasoning": False,
                    "response_format": {"type": "json_object"},
-                   "messages": [{"role": "system", "content": system},
+                   "messages": [{"role": "system", "content": ADAPTER_SYSTEM_MESSAGE},
                                 {"role": "user", "content": encode(evidence).decode()}]}
         document = json.loads(connectors.send(base + "/chat/completions", data=encode(payload),
                                               headers={"Content-Type": "application/json"}))
         value = json.loads(document["choices"][0]["message"]["content"])
-        return value["code"] if isinstance(value, dict) and set(value) == {"code"} else None
+        if isinstance(value, dict) and set(value) == {"code"} and isinstance(value["code"], str):
+            return value["code"]

@@ -45,15 +45,15 @@ class MemoryBox:
 class Model:
     def __init__(self, proposals=()):
         self.proposals = deque(proposals)
-        self.feedback = []
+        self.histories = []
 
     def choose(self, _complaint):
         return {"type": "settle_total"}
 
-    def propose(self, original, old, new, failure, feedback):
+    def propose(self, original, old, new, failure, earlier_attempts):
         assert original == ORIGINAL and "read_rate_fixed" not in original
         assert old == fixtures.reply("string") and new == fixtures.reply("number") and failure == fixtures.SIGNATURE
-        self.feedback.append(feedback)
+        self.histories.append(earlier_attempts)
         return self.proposals.popleft() if self.proposals else GOOD_ADAPTER
 
 
@@ -191,12 +191,18 @@ def test_evidence_and_api_faults_fail_closed(tmp_path, fault, expected):
 
 
 def test_model_adapter_is_right_only_on_third_attempt(tmp_path):
-    model = Model(["import os\n# " + SECRET, NO_FIX, GOOD_ADAPTER])
+    rejected = "import os\n"
+    model = Model([rejected, NO_FIX, GOOD_ADAPTER])
     worker, _, box, _ = setup_case(tmp_path, model=model)
     result = worker.run()
     assert case.qualified(result)
     assert [row["failed_check"] for row in result["attempts"]] == ["not allowed: import", "new_reply", None]
-    assert model.feedback == [None, "not allowed: import", "new_reply"]
+    first = {"code": rejected,
+             "result": "Rejected before running: the only import allowed is: from .reader import read_rate as original_read_rate"}
+    second = {"code": NO_FIX, "result": "Ran, but new_reply still failed with reference:string_type. "
+                                      "The value was not converted before original_read_rate was called."}
+    assert model.histories == [[], [first], [first, second]]
+    assert [row["code"] for row in result["attempts"]] == [rejected, NO_FIX, GOOD_ADAPTER]
     assert SECRET.encode() not in next(iter(box.saved.values()))
 
 

@@ -9,9 +9,9 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from gate1.sprites import ApiError, DENY_NETWORK, GateError
-from gate2 import adapter, controller, fixtures, run, services, spend, transfer
+from gate2 import adapter, case, controller, fixtures, run, services, spend, transfer
 from gate2.lab import CONTROLLER, PATIENT, ROOT, TOKEN_PATH
-from gate2.test_case import FakeFly, GOOD_ADAPTER, MemoryBox, Model, SECRET
+from gate2.test_case import FakeFly, GOOD_ADAPTER, MemoryBox, Model, NO_FIX, ORIGINAL, SECRET, setup_case
 
 ROOT_SECRET = "fixture-parent-credential"
 SETTINGS = ROOT + "/patient/trip_kitty/settings.json"
@@ -34,6 +34,7 @@ class FakePlatform(FakeFly):
         self.python = python
         self.machines = {}
         self.box = SetupBox()
+        self.model_factory = Model
         self.pending = None
         self.launches = 0
         self.keeps = []
@@ -213,7 +214,7 @@ class FakePlatform(FakeFly):
             return self
 
         return controller.run_case(*args, **kwargs, api_factory=scoped_factory,
-                                   box_factory=lambda _: self.box, model_factory=Model)
+                                   box_factory=lambda _: self.box, model_factory=self.model_factory)
 
     def controller_command(self, argv, timeout_ms):
         action, *args = argv
@@ -387,20 +388,113 @@ def test_adapter_still_rejects_unsafe_code(body, rule):
     assert adapter.rejection(source) == rule and not adapter.accepted(source)
 
 
-def test_model_receives_exact_output_format_and_only_allowed_evidence(monkeypatch):
-    def send(_url, *, data, headers):
+def mock_groq(monkeypatch, responses):
+    requests = []
+    responses = iter(responses)
+
+    def send(url, *, data, headers):
+        assert url == "http://fixture/chat/completions" and headers["Content-Type"] == "application/json"
         request = json.loads(data)
-        system, user = request["messages"]
-        assert '{"code": "..."}' in system["content"]
-        evidence = json.loads(user["content"])
-        assert set(evidence) == {"original_reader", "old_reply", "new_reply", "failure_signature", "failed_check"}
-        assert evidence["failed_check"] == "not allowed: import" and headers["Content-Type"] == "application/json"
-        return fixtures.encode({"choices": [{"message": {"content": json.dumps({"code": GOOD_ADAPTER})}}]})
+        assert request["model"] == "openai/gpt-oss-20b" and request["reasoning_effort"] == "low"
+        requests.append(request)
+        response = next(responses)
+        if isinstance(response, Exception):
+            raise response
+        return fixtures.encode({"choices": [{"message": {"content": response}}]})
 
     monkeypatch.setattr(services.connectors, "groq_connector", lambda: ("groq", "http://fixture"))
+    monkeypatch.setattr(services.connectors, "choose_test", lambda *_: {"test": {"type": "settle_total"}})
     monkeypatch.setattr(services.connectors, "send", send)
-    assert services.Groq().propose("original source", fixtures.reply("string"), fixtures.reply("number"), fixtures.SIGNATURE,
-                                   "not allowed: import") == GOOD_ADAPTER
+    return requests
+
+
+def test_model_receives_exact_prompt_and_last_three_failed_programs(tmp_path, monkeypatch):
+    programs = ["import os\n", NO_FIX, "a" * 1300, "???", GOOD_ADAPTER]
+    requests = mock_groq(monkeypatch, [json.dumps({"code": code}) for code in programs])
+    worker, _, _, _ = setup_case(tmp_path, model=services.Groq())
+    result = worker.run()
+    assert case.qualified(result) and [row["code"] for row in result["attempts"]] == programs
+    system = """You repair a Python app by writing one small adapter. The adapter must make the app accept new_reply and keep accepting old_reply, without changing the original reader.
+Return exactly one JSON object of the form {"code": "..."} with the Python source in "code". No Markdown.
+A strict checker reads the code before it runs. The code must have exactly two top-level statements:
+1. from .reader import read_rate as original_read_rate
+2. def read_rate(payload): with no annotations and no decorators
+Inside the function use only assignments to plain local names, if, return, comparisons, and/or/not, dict literals and constants. The only calls allowed are dict, type, isinstance, str, original_read_rate, and .get on a local name. The only subscript key allowed is "reference". At most 15 lines.
+Local names must not start with an underscore. To copy the payload, use dict(payload), because .copy() is not allowed. Never use raise, try, import, loops, comprehensions, f-strings, regular expressions or any other call. Do not write your own validation. original_read_rate already rejects bad values, so pass every value you do not convert to it unchanged.
+Compare old_reply with new_reply to find the field whose type changed. Copy the payload, convert only that field and only when it has the new type, then return original_read_rate(copy). True and False are not numbers here and must reach original_read_rate unchanged.
+If earlier_attempts is present, those programs failed for the reason given. Fix that reason and do not repeat them."""
+    evidence = {"original_reader": ORIGINAL, "old_reply": fixtures.reply("string"), "new_reply": fixtures.reply("number"),
+                "failure_signature": fixtures.SIGNATURE}
+    reasons = ["Rejected before running: the only import allowed is: from .reader import read_rate as original_read_rate",
+               "Ran, but new_reply still failed with reference:string_type. "
+               "The value was not converted before original_read_rate was called.",
+               "Rejected before running: the code is longer than 15 lines or 1200 characters.",
+               "Rejected before running: invalid Python syntax"]
+    for index, request in enumerate(requests):
+        expected = evidence.copy()
+        if index:
+            start = max(0, index - 3)
+            expected["earlier_attempts"] = [{"code": programs[i][:1200], "result": reasons[i]} for i in range(start, index)]
+        assert request["messages"][0] == {"role": "system", "content": system}
+        assert json.loads(request["messages"][1]["content"]) == expected
+        assert "both_together" not in str(request) and "read_rate_fixed" not in str(request)
+
+
+def test_token_in_proposal_is_never_saved_or_sent_back(tmp_path, monkeypatch):
+    programs = ["import os\n# " + SECRET, GOOD_ADAPTER + "# " + SECRET, GOOD_ADAPTER]
+    requests = mock_groq(monkeypatch, [json.dumps({"code": code}) for code in programs])
+    worker, _, box, store = setup_case(tmp_path, model=services.Groq())
+    result = worker.run()
+    assert case.qualified(result)
+    assert [row["code"] for row in result["attempts"]] == ["[redacted]", "[redacted]", GOOD_ADAPTER]
+    history = json.loads(requests[-1]["messages"][1]["content"])["earlier_attempts"]
+    assert [entry["code"] for entry in history] == ["[redacted]", "[redacted]"]
+    assert SECRET not in str(requests) and SECRET.encode() not in next(iter(box.saved.values()))
+    assert SECRET.encode() not in (tmp_path / "case.sqlite").read_bytes()
+    assert SECRET not in str(store.load(worker.id))
+
+
+def test_failed_model_request_or_invalid_reply_supplies_empty_code(tmp_path, monkeypatch):
+    requests = mock_groq(monkeypatch, [services.connectors.ConnectorError("connector_transport_failed"),
+                                     "not JSON", '{"code":42}', json.dumps({"code": GOOD_ADAPTER})])
+    worker, _, _, _ = setup_case(tmp_path, model=services.Groq())
+    result = worker.run()
+    assert case.qualified(result)
+    assert [row["code"] for row in result["attempts"]] == ["", "", "", GOOD_ADAPTER]
+    history = json.loads(requests[-1]["messages"][1]["content"])["earlier_attempts"]
+    assert history == [{"code": "", "result": "No valid JSON reply with a code string was received."}] * 3
+
+
+def test_rejected_code_survives_export_and_stays_out_of_powershell_summary(tmp_path, fast_recordings, capsys):
+    rejected = "import os\n# retained for review"
+    host, api = make_host(tmp_path)
+    api.model_factory = lambda: Model([rejected] * 6)
+    host.setup("0")
+    assert not host.one(run.DEFAULT_COMPLAINT, "settle_total")
+    case_id, = host.meta["results"]
+    exported = json.loads((host.evidence / f"case-{case_id}.json").read_bytes())
+    assert [row["code"] for row in exported["attempts"]] == [rejected] * 6
+    assert all("code" not in row for row in exported["summary"]["attempts"])
+    assert "retained for review" not in capsys.readouterr().out
+    assert not api.machines and api.revocations == 1
+
+
+def test_remaining_retry_reasons_use_plain_sentences():
+    expected = {
+        "not allowed: Raise": "Rejected before running: raise is not allowed. Do not validate. "
+                              "Pass unusual values to original_read_rate, which rejects them.",
+        "not allowed: attribute": "Rejected before running: the only method allowed is .get on a local name. "
+                                  "Copy with dict(payload).",
+        "not allowed: private or reserved local name": "Rejected before running: a local name starts with an underscore "
+                                                      "or reuses a built-in name.",
+        "not allowed: keyword": 'Rejected before running: keyword arguments are not allowed. Copy with dict(payload), '
+                                'then assign copy["reference"].',
+        "old_reply": "Ran, but old_reply stopped working.",
+        "reject_invalid": "Ran, but an invalid reference was accepted.",
+        "upgraded_library": "Ran, but the upgraded_library check failed.",
+        "fingerprint": "Ran, but the fingerprint check failed.",
+    }
+    assert {check: case.attempt_result(check) for check in expected} == expected
 
 
 def test_gate_error_saved_with_step_code_and_redacted_message(tmp_path, capsys):
