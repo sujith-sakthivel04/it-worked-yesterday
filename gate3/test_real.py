@@ -1,0 +1,72 @@
+"""Opt-in comparison matrix using real checkpoint copies and pinned libraries."""
+
+from concurrent.futures import ThreadPoolExecutor
+import os
+from time import monotonic
+from uuid import uuid4
+
+import pytest
+
+from gate2.fixtures import PROOFS, reply
+from gate3.investigate import Investigator
+from gate3.local import LocalBox, LocalLab, LocalModel, interpreters, prepare
+from gate3.scenario import freeze
+from gate2.run import REPO
+
+MATRIX = (
+    ("monday", "unchanged", None, "cannot_reproduce"),
+    ("monday", "number", None, "both_together"),
+    ("monday", "renamed", None, "outside_change"),
+    ("monday", "not_recorded", None, "not_sure"),
+    ("tuesday", "unchanged", None, "your_change"),
+    ("tuesday", "number", None, "your_change"),
+    ("tuesday", "renamed", None, "either_one"),
+    ("tuesday", "not_recorded", None, "not_sure"),
+    ("monday", "typed", "7781", "both_together"),
+    ("monday", "typed", '"7781"', "cannot_reproduce"),
+    ("monday", "typed", '"A12"', "outside_change"),
+    ("monday", "typed", "null", "outside_change"),
+    ("monday", "typed", "true", "outside_change"),
+    ("monday", "typed", "10.5", "outside_change"),
+)
+
+
+@pytest.mark.skipif(os.environ.get("IWY_GATE3_REAL") != "1", reason="opt-in two-interpreter comparison matrix")
+def test_real_comparison_matrix(tmp_path):
+    from gate3.scenario import record
+
+    snapshots = prepare(tmp_path, interpreters())
+    original = (REPO / "patient/trip_kitty/reader.py").read_text(encoding="utf-8")
+
+    def run(entry):
+        day, choice, raw, expected = entry
+        case_id = uuid4().hex
+        box = LocalBox(tmp_path / ("box-" + case_id))
+        baseline = record(box, "historical", reply("string"))
+        started = monotonic()
+        records = freeze(box, baseline, case_id, {"day": day, "choice": choice, "typed": raw})
+        events = []
+        lab = LocalLab(tmp_path, snapshots, case_id, day, None)
+        engine = Investigator(lab, LocalModel(), original, lambda kind, **data: events.append((kind, data)), lambda: None)
+        result = engine.run((1, 2, 3, 4, 5, 6), records, "Settle-up worked before, now it crashes.")
+        assert not lab.path.exists()
+        return entry, result, events, round(monotonic() - started, 2)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        observed = list(pool.map(run, MATRIX))
+    for (day, choice, raw, expected), result, events, elapsed in observed:
+        print(f"{day} {choice} {raw or '-'}: {result['verdict']} · verdict {result['verdict_seconds']:.2f}s · full {elapsed:.2f}s", flush=True)
+    for (day, choice, raw, expected), result, events, _ in observed:
+        assert result["verdict"] == expected, (day, choice, raw, result)
+        if expected in {"your_change", "both_together"}:
+            keys = PROOFS if day == "monday" else tuple("library_unchanged" if k == "upgraded_library" else k for k in PROOFS)
+            assert result["checks"] == dict.fromkeys(keys, True) and result["fixed_cells"] == ["P", "P"]
+            assert any(kind == "fixed_grid" for kind, _ in events)
+            if day == "tuesday":
+                assert [row["key"] for row in result["attempts"]] == ["notice", "currency"]
+                assert result["attempts"][0]["failed_check"] and result["attempts"][1]["failed_check"] is None
+        else:
+            assert result["attempts"] == [] and "fix" not in result
+        if choice == "not_recorded":
+            assert all(row["result"] == "?" for row in result["measurements"])
+            assert result["reply_hashes"][-1] is None

@@ -35,7 +35,7 @@ def fingerprint():
     return fingerprint_hash.hexdigest()
 
 
-def one(trip, payload):
+def one(trip, payload, *, extra_signatures=()):
     from fastapi.testclient import TestClient
     from patient.trip_kitty.app import create_app
 
@@ -49,17 +49,17 @@ def one(trip, payload):
                 return ["P", None]
             if response.status_code == 422:
                 reason = response.json().get("detail")
-                if reason == SIGNATURE or reason == "reference:digits_only" or reason == "rate:invalid":
+                if reason in (SIGNATURE, "reference:digits_only", "rate:invalid", *extra_signatures):
                     return ["F", reason]
             return ["?", None]
 
 
-def runs(payload):
+def runs(payload, *, module="gate2.trial"):
     results = []
     for _ in range(RUNS_REQUIRED):
         started = monotonic()
         try:
-            result = subprocess.run([sys.executable, "-B", "-m", "gate2.trial", "one", encode(payload).decode()],
+            result = subprocess.run([sys.executable, "-B", "-m", module, "one", encode(payload).decode()],
                                     cwd=ROOT, capture_output=True, timeout=15, check=True)
             status, reason = json.loads(result.stdout)
         except (ValueError, OSError, subprocess.SubprocessError):
@@ -109,6 +109,10 @@ def check_preservation(invalid, payload):
             "upgraded_library": version("pydantic") == "2.14.4"}
 
 
+def invalid_references(payload):
+    return [{**payload, "reference": value} for value in (True, False, None, "", "x", 1.2, -1, " 42 ", [], {}, "١", "1" * 21)]
+
+
 def prove(code, old, new):
     use_probe()
     if not accepted(code) or ADAPTER.exists():
@@ -119,8 +123,7 @@ def prove(code, old, new):
     try:
         patched = fingerprint()
         fresh, historical = runs(new), runs(old)
-        invalid = [{**new, "reference": value} for value in (True, False, None, "", "x", 1.2, -1, " 42 ", [], {}, "١", "1" * 21)]
-        checks = check_preservation(invalid, new)
+        checks = check_preservation(invalid_references(new), new)
         unchanged = fingerprint() == patched
     finally:
         ADAPTER.unlink()

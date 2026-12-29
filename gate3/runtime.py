@@ -1,0 +1,113 @@
+"""Common worker for the live controller and the local test server."""
+
+import json
+from threading import Event, Thread
+from time import monotonic
+
+from gate1.connectors import ConnectorError
+from gate2.fixtures import TEST, encode
+from gate3.investigate import Cancelled, Investigator
+from gate3.queue import CASE_SECONDS
+from gate3.recorded import scrub
+from gate3.scenario import DAYS, EvidenceError, freeze
+
+
+class Supervisor:
+    def __init__(self, launch):
+        self.launch = launch
+        self.done = Event()
+
+    def start(self):
+        self.done.clear()
+        self.thread = Thread(target=self.poll, daemon=True)
+        self.thread.start()
+
+    def poll(self):
+        while not self.done.is_set():
+            try:
+                self.launch()
+            except Exception:
+                # An unfinished durable job is recovered on the next tick.
+                pass
+            self.done.wait(.5)
+
+    def stop(self):
+        self.done.set()
+        self.thread.join(timeout=1)
+
+
+def load_recorded(path):
+    if path.is_file():
+        return json.loads(path.read_bytes())
+
+
+class Runtime:
+    def __init__(self, queue, box_factory, model, lab_factory, baseline, original, *, hold, secret=""):
+        self.queue, self.box_factory, self.model, self.lab_factory = queue, box_factory, model, lab_factory
+        self.baseline, self.original, self.hold, self.secret = baseline, original, hold, secret
+
+    def work(self):
+        job, recovery = self.queue.claim()
+        if job is None:
+            return False
+        case_id = job["id"]
+        deadline = monotonic() + CASE_SECONDS - 25
+        selection = json.loads(job["selection"])
+        lab = self.lab_factory(case_id, selection["day"], deadline)
+
+        def check():
+            if self.queue.cancelled(case_id):
+                raise Cancelled
+            if monotonic() >= deadline:
+                raise TimeoutError
+
+        def emit(kind, **fields):
+            self.queue.emit(case_id, kind, **fields)
+
+        state = "FAILED"
+        output = {"message": "The worker stopped before it could verify the case."}
+        box = None
+        cleanup_ok = False
+        try:
+            self.hold("--for", "10m")
+            lab.cleanup()
+            check()
+            if recovery:
+                output["message"] = "The worker restarted. I closed its computer, but could not finish the interrupted case."
+            else:
+                emit("state", state="FREEZING", message="I am checking the frozen replies from the simulated service.")
+                box = self.box_factory()
+                recordings = freeze(box, self.baseline, case_id, selection)
+                check()
+                engine = Investigator(lab, self.model, self.original, emit, check, secret=self.secret)
+                output = scrub(engine.run((1, 2, 3, 4, 5, 6), recordings, job["complaint"]), self.secret)
+                state = {"not_sure": "NOT_SURE", "cannot_reproduce": "CANNOT_REPRODUCE"}.get(output["verdict"], "CLOSED")
+        except Cancelled:
+            state, output = "CANCELLED", {"message": "I cancelled the case and closed its computer."}
+        except (EvidenceError, ConnectorError):
+            state, output = "NOT_SURE", {"message": "I could not verify a recording. I stopped without using it.",
+                                         "missing_evidence": "An archived reply or its matching hash is unavailable.",
+                                         "verdict": "not_sure"}
+        except TimeoutError:
+            output = {"message": "The case reached its time limit before the result could be verified."}
+        except Exception:
+            output = {"message": "The case stopped because a required operation could not be verified."}
+        finally:
+            try:
+                lab.cleanup()
+                cleanup_ok = True
+            finally:
+                self.hold("--release")
+        if cleanup_ok:
+            if self.queue.cancelled(case_id):
+                state, output = "CANCELLED", {"message": "I cancelled the case and closed its computer."}
+            if box is not None:
+                try:
+                    event_log = self.queue.public(case_id, 0)["events"]
+                    artifact = {"id": case_id, "state": state, "test": TEST, "lock_code": job["lock_code"],
+                                "selection": selection, "checkpoints": DAYS[selection["day"]], "events": event_log, **output}
+                    box.upload(f"iwy-gate3-case-{case_id}.json", encode(artifact))
+                except Exception:
+                    self.queue.emit(case_id, "notice", message="I could not save the case in Box. The measured evidence remains here.")
+            self.queue.finish(case_id, state, output)
+        return True

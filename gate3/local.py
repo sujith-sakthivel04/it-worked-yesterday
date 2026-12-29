@@ -1,0 +1,148 @@
+"""Start the Gate 3 browser server with real local Trip Kitty snapshots."""
+
+import base64
+from contextlib import contextmanager
+from functools import partial
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+import uvicorn
+
+from gate2.fixtures import digest, encode, reply
+from gate2.run import PATIENT_FILES, REPO
+from gate3.queue import Queue
+from gate3.runtime import Runtime, Supervisor, load_recorded
+from gate3.scenario import DAYS, PINS, record
+from gate3.web import create_app
+
+PROBE_FILES = (*PATIENT_FILES, "gate3/__init__.py", "gate3/trial.py")
+ADAPTER = '''from .reader import read_rate as original_read_rate
+def read_rate(payload):
+    copy = dict(payload)
+    ref = copy.get("reference")
+    if type(ref) is int:
+        copy["reference"] = str(ref)
+    return original_read_rate(copy)
+'''
+
+
+def interpreters():
+    suffix = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    return {pin: Path(os.environ.get(variable, REPO / f"{env}/{suffix}")).resolve() for pin, variable, env in (
+        ("1.10.27", "IWY_GATE3_PYTHON_V1", ".venv-gate2-v1"),
+        ("2.14.4", "IWY_GATE3_PYTHON_V2", ".venv-gate2"))}
+
+
+def invoke(python, root, verb, value, timeout=100):
+    argument = encode(value)
+    if verb in {"batch", "prove", "settings_proof"}:
+        argument = base64.b64encode(argument)
+    result = subprocess.run([str(python), "-B", "-m", "gate3.trial", verb, argument.decode()],
+                            cwd=root, capture_output=True, timeout=timeout, check=True)
+    return json.loads(result.stdout)
+
+
+def prepare(root, python):
+    snapshots = {}
+    for day in ("tuesday", "monday"):
+        work = root / "preparing"
+        work.mkdir()
+        for name in PROBE_FILES:
+            dest = work / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / name, dest)
+        if invoke(python[PINS[day][0]], work, "initial_clean", None) is not True:
+            raise RuntimeError("The original patient files were not restored cleanly.")
+        for index, (checkpoint, pin) in enumerate(zip(DAYS[day], PINS[day], strict=True)):
+            result = invoke(python[pin], work, "checkpoint", {"index": index, "lower": day == "tuesday" and index == 2})
+            expected = "inr" if day == "tuesday" and index >= 2 else "INR"
+            if result["library"] != pin or result["settings"]["currency"] != expected:
+                raise RuntimeError("A local checkpoint did not match its prepared configuration.")
+            saved = root / checkpoint
+            shutil.copytree(work, saved)
+            snapshots[day, index + 1] = (saved, python[pin])
+        shutil.rmtree(work)
+    return snapshots
+
+
+class LocalBox:
+    def __init__(self, directory):
+        self.directory = directory
+        directory.mkdir(exist_ok=True)
+
+    def upload(self, name, blob):
+        identifier = digest(blob)
+        (self.directory / identifier).write_bytes(blob)
+        return identifier
+
+    def download(self, identifier):
+        return (self.directory / identifier).read_bytes()
+
+
+class LocalModel:
+    def choose(self, _complaint):
+        return {"type": "settle_total"}
+
+    def propose(self, *_evidence):
+        return ADAPTER
+
+
+class LocalLab:
+    def __init__(self, root, snapshots, case_id, day, _deadline):
+        self.path, self.snapshots, self.day = root / case_id, snapshots, day
+        self.forks = 0
+
+    def cleanup(self):
+        if self.path.exists():
+            shutil.rmtree(self.path)
+
+    @contextmanager
+    def open(self, position):
+        self.forks += 1
+        snapshot, python = self.snapshots[self.day, position]
+        try:
+            yield LocalProbe(self.path, snapshot, python, f"local-probe-{self.forks}")
+        finally:
+            self.cleanup()
+
+
+class LocalProbe:
+    def __init__(self, path, snapshot, python, label):
+        self.path, self.snapshot, self.python, self.label = path, snapshot, python, label
+
+    def run(self, verb, payload):
+        if self.path.exists():
+            shutil.rmtree(self.path)
+        shutil.copytree(self.snapshot, self.path)
+        return {**invoke(self.python, self.path, verb, payload), "probe": self.label}
+
+
+def local_app(root, snapshots):
+    box = LocalBox(root / "local-box")
+    baseline = record(box, "history", reply("string"))
+    queue, model = Queue(root / "queue.sqlite", daily=100, budget=20_000_000), LocalModel()
+    runtime = Runtime(queue, lambda: box, model, partial(LocalLab, root, snapshots), baseline,
+                      (REPO / "patient/trip_kitty/reader.py").read_text(encoding="utf-8"), hold=lambda *_: None)
+    return create_app(queue, model, Supervisor(runtime.work), local=True,
+                      recorded=lambda: load_recorded(REPO / ".gate3-evidence/recorded.json"))
+
+
+def main():
+    python = interpreters()
+    for pin, executable in python.items():
+        result = subprocess.run([str(executable), "-c", "import pydantic; print(pydantic.__version__)"],
+                                capture_output=True, check=True)
+        if result.stdout.strip().decode() != pin:
+            raise SystemExit(f"The local environment for Pydantic {pin} has the wrong version.")
+    print("LOCAL TEST · Preparing the two real Trip Kitty days.", flush=True)
+    with TemporaryDirectory(prefix="iwy-gate3-local-") as directory:
+        root = Path(directory)
+        uvicorn.run(local_app(root, prepare(root, python)), host="127.0.0.1", port=8080, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

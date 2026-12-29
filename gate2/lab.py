@@ -102,6 +102,8 @@ class Lab:
 
 
 class Probe:
+    module = "gate2.trial"
+
     def __init__(self, lab, name):
         self.lab, self.name, self.used = lab, name, False
 
@@ -114,7 +116,7 @@ class Probe:
         self.used = True
         argument = base64.b64encode(encode(data)).decode()
         try:
-            output = api.exec(self.name, entry("gate2.trial", action, argument), timeout=100)
+            output = api.exec(self.name, entry(self.module, action, argument), timeout=100)
             result = json.loads(output)
             if not isinstance(result, dict):
                 raise ValueError

@@ -1,0 +1,310 @@
+"""Operator commands for an explicitly authorized Gate 3 deployment."""
+
+import argparse
+import base64
+import json
+import os
+import re
+from time import monotonic, sleep, time
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from gate1.sprites import DENY_NETWORK, GateError
+from gate2.case import qualified
+from gate2.fixtures import digest, encode
+from gate2.lab import CONTROLLER, PATIENT, PYTHON, ROOT, entry, verify_isolated
+from gate2.run import BOOTSTRAP, CONTROLLER_FILES, EVIDENCE as GATE2_EVIDENCE, PATIENT_FILES, REPO, Host, child_policy, write_metadata
+from gate2.transfer import prepare_private, save_child
+from gate3.queue import CASE_BUDGET, DAILY_LIMIT
+from gate3.recorded import encoded_record, from_gate2
+from gate3.scenario import DAYS, PINS
+
+EVIDENCE = REPO / ".gate3-evidence"
+GATE2_CASES = ("3f3f0614244c", "a17728df95ff", "50a663657461")
+SETUP_SECONDS = 600
+STATUS = {"cold", "stopped", "suspended", "warm_stopped"}
+PATIENT_SOURCE = (*PATIENT_FILES, "gate3/__init__.py", "gate3/trial.py")
+SERVICE_SOURCE = (*CONTROLLER_FILES, "gate2/trial.py", *("gate3/" + file for file in (
+    "__init__.py", "investigate.py", "live.py", "queue.py", "recorded.py", "runtime.py", "scenario.py", "trial.py",
+    "web.py", "test.html", "test.css", "test.js")))
+HEALTH = ("import json,urllib.request; print(json.load(urllib.request.urlopen("
+          "'http://127.0.0.1:8080/api/health',timeout=3))['ready'])")
+
+
+def fetch_chunks(fetch, *, check_hash):
+    data = bytearray()
+    expected = None
+    while len(data) < 1_048_576:
+        part = fetch(len(data))
+        if part.get("offset") != len(data) or type(part.get("done")) is not bool:
+            raise GateError("Case export cursor could not be checked.")
+        piece = base64.b64decode(part["chunk"], validate=True)
+        if (not piece and not (part["done"] and data)) or ("sha256" in part and expected not in (None, part["sha256"])):
+            raise GateError("Case export did not advance consistently.")
+        expected = part.get("sha256")
+        data.extend(piece)
+        if part["done"]:
+            blob = bytes(data)
+            if (check_hash() if check_hash else expected) != digest(blob):
+                raise GateError("Case export hash did not match.")
+            return blob
+    raise GateError("Case export exceeded the evidence limit.")
+
+
+class Deployment(Host):
+    def __init__(self, token, **kwargs):
+        kwargs.setdefault("evidence", EVIDENCE)
+        super().__init__(token, **kwargs)
+
+    def gate2_archive(self):
+        saved_setup = GATE2_EVIDENCE / "setup.json"
+        names, _ = self.api.list()
+        found = names & {CONTROLLER, PATIENT}
+        receipt_path = self.evidence / "gate2-retirement.json"
+        if receipt_path.is_file():
+            receipt = json.loads(receipt_path.read_bytes())
+            self.verify_gate2_receipt(receipt)
+        elif not found or not saved_setup.is_file():
+            if found:
+                raise GateError("An occupied Sprite name could not be matched to Gate 2.")
+            return None
+        else:
+            old = json.loads(saved_setup.read_bytes())
+            if found != {CONTROLLER, PATIENT} or old.get("streak", 0) < 3:
+                raise GateError("The two sleeping Gate 2 Sprites could not be verified.")
+            owner = old["owner"]
+            for name in found:
+                sprite = self.api.get(name)
+                if owner not in sprite.get("labels", []) or sprite.get("status") not in STATUS:
+                    raise GateError("An occupied Sprite did not match the sleeping Gate 2 owner.")
+            checked = {}
+            try:
+                for case_id in GATE2_CASES:
+                    checked[case_id] = self.copy_gate2_case(case_id)
+            finally:
+                if self.api.get(CONTROLLER).get("status") == "running":
+                    self.api.stop(CONTROLLER)
+            for case_id, blob in checked.items():
+                GATE2_EVIDENCE.joinpath(f"case-{case_id}.json").write_bytes(blob)
+            receipt = {"owner": owner, "cases": {key: digest(blob) for key, blob in checked.items()}}
+            self.verify_gate2_receipt(receipt)
+            write_metadata(receipt_path, receipt)
+        if found:
+            for name in found:
+                if receipt["owner"] not in self.api.get(name).get("labels", []):
+                    raise GateError("An occupied Sprite did not match the archived Gate 2 owner.")
+            for name in sorted(found):
+                self.api.delete(name)
+        return from_gate2(json.loads(GATE2_EVIDENCE.joinpath(f"case-{GATE2_CASES[0]}.json").read_bytes()))
+
+    def verify_gate2_receipt(self, receipt):
+        if set(receipt["cases"]) != set(GATE2_CASES):
+            raise GateError("The Gate 2 archive is incomplete.")
+        for case_id, value in receipt["cases"].items():
+            blob = GATE2_EVIDENCE.joinpath(f"case-{case_id}.json").read_bytes()
+            case = json.loads(blob)
+            if digest(blob) != value or case.get("case_id") != case_id or not qualified(case):
+                raise GateError("A Gate 2 case copy could not be verified.")
+
+    def copy_gate2_case(self, case_id):
+        def checksum():
+            data = self.api.exec(CONTROLLER, ["sha256sum", "--", f"{ROOT}/export-{case_id}.json"], timeout=8)
+            return data.decode().split()[0]
+
+        return fetch_chunks(lambda offset: self.controller("export", case_id, str(offset)), check_hash=checksum)
+
+    def gate3(self, *args, timeout=8):
+        payload = json.loads(self.api.exec(CONTROLLER, entry("gate3.live", *args, python=PYTHON), timeout=timeout))
+        if isinstance(payload, dict) and "error" in payload:
+            raise GateError("The controller could not complete the operation.")
+        return payload
+
+    def setup(self, folder, ttl_hours):
+        if self.meta:
+            raise GateError("This Gate 3 deployment already reserved its $0.30 budget.")
+        if not folder.isdecimal() or not 1 <= ttl_hours <= 24:
+            raise GateError("Supply a Box folder ID and a child lifetime from 1 to 24 hours.")
+        gate2_recording = self.gate2_archive()
+        namespace = uuid4().hex[:12]
+        reservation = "gate3-setup-" + namespace
+        self.set_deadline(self.ledger.reserve(reservation, "setup", SETUP_SECONDS))
+        self.meta = {"namespace": namespace, "owner": "iwy-gate3-" + namespace, "sprites": [],
+                     "setup_reservation": reservation, "folder": folder, "ready": False}
+        self.save()
+        try:
+            names, _ = self.api.list()
+            if len(names) > 1 or names & {CONTROLLER, PATIENT}:
+                raise GateError("The three-Sprite topology cannot be reserved.")
+            self.prepare_sprite(CONTROLLER, SERVICE_SOURCE, "controller")
+            self.prepare_sprite(PATIENT, PATIENT_SOURCE, "patient")
+            with self.step("setup.python_environments"):
+                self.api.exec(PATIENT, ["sh", "-c", BOOTSTRAP, "bootstrap", ROOT], timeout=300)
+                self.api.exec(CONTROLLER, ["sh", "-c",
+                    'set -eu; cd "$1"; python3 -m venv env; env/bin/python -m pip install --disable-pip-version-check '
+                    'fastapi==0.119.1 uvicorn==0.38.0 pydantic==2.14.4', "bootstrap", ROOT], timeout=180)
+            self.prepare_days()
+            with self.step("setup.patient_isolation"):
+                self.api.request("POST", self.api.path(PATIENT) + "/policy/network", DENY_NETWORK)
+                self.api.wait_running(PATIENT)
+                verify_isolated(self.api, PATIENT)
+                self.api.stop(PATIENT)
+            with self.step("setup.verify_box_baseline"):
+                baseline = self.gate3("baseline", folder, namespace, timeout=60)
+                if not isinstance(baseline, dict) or set(baseline) != {"id", "sha256"}:
+                    raise GateError("The verified historical recording was not returned.")
+            with self.step("setup.controller_worker"):
+                policy = {**child_policy(), "description": "It Worked Yesterday Gate 3 controller",
+                          "ttl": ttl_hours * 3600, "max_sprites": DAILY_LIMIT * 14}
+                prepare_private(self.api, CONTROLLER)
+                starts = time()
+                save_child(self.api, CONTROLLER, self.meta, self.save, policy)
+                self.meta["token_expires"] = starts + policy["ttl"]
+                self.upload(CONTROLLER, "gate3-day.json", encode(
+                    {"owner": self.meta["owner"], "folder": folder, "baseline": baseline,
+                     "case_budget": CASE_BUDGET, "token_expires": self.meta["token_expires"]}))
+                if gate2_recording:
+                    self.upload(CONTROLLER, "gate3-recorded.json", encoded_record(gate2_recording))
+                    write_metadata(self.evidence / "recorded.json", gate2_recording)
+            with self.step("setup.replace_http_service"):
+                self.set_url("sprite")
+                endpoint = self.api.path(CONTROLLER) + "/services/http"
+                self.api.request("PUT", endpoint, {"endpoint": {"port": 8080, "protocol": "http"},
+                    "process": {"argv": [PYTHON, "-B", "-m", "gate3.live", "serve"], "cwd": ROOT},
+                    "desired_state": "running", "restart": "always"})
+                self.wait_ready()
+                self.meta["ready"] = True
+                self.save()
+                self.ledger.settle(reservation)
+        except (Exception, KeyboardInterrupt):
+            if self.meta.get("sprites"):
+                self.teardown()
+            raise
+
+    def prepare_days(self):
+        for day in ("tuesday", "monday"):
+            if day == "monday":
+                with self.step("setup.clean_patient_for_second_day"):
+                    self.api.exec(PATIENT, ["sh", "-c", 'set -eu; rm -rf -- "$1"; mkdir -- "$1"',
+                                           "recreate-patient", ROOT + "/patient/trip_kitty"])
+                    for path in PATIENT_FILES:
+                        if path.startswith("patient/"):
+                            self.upload(PATIENT, path, (REPO / path).read_bytes())
+            installed = None
+            for index, (checkpoint, pin) in enumerate(zip(DAYS[day], PINS[day], strict=True)):
+                with self.step(f"setup.checkpoint.{day}.{index + 1}"):
+                    if pin != installed:
+                        self.api.exec(PATIENT, [PYTHON, "-m", "pip", "install", "--disable-pip-version-check", "--no-index",
+                            "--find-links", ROOT + "/wheels", "-r", ROOT + "/patient/trip_kitty/requirements.txt",
+                            "pydantic==" + pin], timeout=90)
+                        installed = pin
+                    if index == 0 and json.loads(self.api.exec(PATIENT, entry("gate3.trial", "initial_clean", "null"))) is not True:
+                        raise GateError("The patient still contained changes from the other day.")
+                    reading = json.loads(self.api.exec(PATIENT, entry("gate3.trial", "checkpoint",
+                        encode({"index": index, "lower": day == "tuesday" and index == 2}).decode())))
+                    expected = "inr" if day == "tuesday" and index >= 2 else "INR"
+                    if reading["library"] != pin or reading["settings"]["currency"] != expected:
+                        raise GateError("Checkpoint preparation could not be verified.")
+                    self.api.exec(PATIENT, ["sync"])
+                    self.api.checkpoint(PATIENT, checkpoint)
+            if not set(DAYS["tuesday"]).issubset(self.api.checkpoint_ids(PATIENT)):
+                raise GateError("Settings-day checkpoints could not be verified.")
+
+    def owned(self):
+        sprite = self.api.get(CONTROLLER)
+        if self.meta.get("owner") not in sprite.get("labels", []):
+            raise GateError("The controller ownership label does not match.")
+        return sprite
+
+    def set_url(self, auth):
+        self.owned()
+        self.api.request("PUT", self.api.path(CONTROLLER), {"url_settings": {"auth": auth}})
+        sprite = self.owned()
+        if sprite.get("url_settings", {}).get("auth") != auth:
+            raise GateError("The requested URL access could not be verified.")
+        url = sprite.get("url", "")
+        if auth == "public":
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not re.fullmatch(r"[a-z0-9.-]+\.sprites\.app", parsed.netloc):
+                raise GateError("Fly did not return the expected public URL.")
+        return url
+
+    def wait_ready(self):
+        until = monotonic() + 25
+        while monotonic() < until:
+            try:
+                if self.api.exec(CONTROLLER, [PYTHON, "-c", HEALTH], timeout=6).strip() == b"True":
+                    return
+            except GateError:
+                pass
+            sleep(1)
+        raise GateError("The HTTP service did not become ready.")
+
+    def export_case(self, case_id):
+        if not re.fullmatch(r"[a-f0-9]{40}", case_id or ""):
+            raise GateError("Supply the ID of a finished live case.")
+        self.owned()
+        blob = fetch_chunks(lambda offset: self.gate3("export", case_id, str(offset)), check_hash=None)
+        result = json.loads(blob)
+        if result.get("id") != case_id or result.get("source") != "Gate 3 live":
+            raise GateError("The live case export could not be verified.")
+        clean = encoded_record(json.loads(blob))
+        self.upload(CONTROLLER, "gate3-recorded.json", clean)
+        write_metadata(self.evidence / "recorded.json", json.loads(clean))
+        print("Saved recorded case.", flush=True)
+
+    def teardown(self):
+        if self.meta and not self.meta.get("finished"):
+            try:
+                with self.step("teardown.close_controller"):
+                    self.api.deadline = monotonic() + 45
+                    names, _ = self.api.list()
+                    if CONTROLLER in names and self.meta.get("owner") in self.api.get(CONTROLLER).get("labels", []):
+                        self.set_url("sprite")
+                        if self.api.get(CONTROLLER).get("status") == "running":
+                            self.api.stop(CONTROLLER)
+            except GateError:
+                pass  # Always attempt scoped revocation and owned-Sprite cleanup.
+        return super().teardown()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("setup", "open", "close", "status", "export", "teardown"))
+    parser.add_argument("--box-folder", default="0")
+    parser.add_argument("--ttl-hours", type=int, default=6)
+    parser.add_argument("--case-id")
+    args = parser.parse_args()
+    token = os.environ.get("SPRITES_TOKEN", "").strip()
+    if not token:
+        print("SPRITES_TOKEN must be available in this PowerShell session.")
+        return 2
+    try:
+        operation = Deployment(token)
+        if args.command == "setup":
+            operation.setup(args.box_folder, args.ttl_hours)
+        elif args.command == "teardown":
+            operation.teardown()
+        else:
+            if not operation.meta.get("ready") or operation.meta.get("finished"):
+                raise GateError("Gate 3 setup must finish first.")
+            if args.command == "open":
+                print(operation.set_url("public"))
+            elif args.command == "close":
+                operation.set_url("sprite")
+                print("The URL is private.")
+            elif args.command == "status":
+                sprite = operation.owned()
+                print(encode({"status": sprite.get("status"), "access": sprite.get("url_settings", {}).get("auth"),
+                              "token_expires": operation.meta["token_expires"]}).decode())
+            else:
+                operation.export_case(args.case_id)
+    except (Exception, KeyboardInterrupt) as exc:
+        from gate2.diagnostics import error_record
+
+        print(encode(error_record("gate3." + args.command, exc, token)).decode())
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

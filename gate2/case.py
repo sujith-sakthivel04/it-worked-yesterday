@@ -41,6 +41,12 @@ def attempt_result(check):
     return f"Rejected before running: {check}"
 
 
+def repair_history(attempts):
+    failed = [row for row in attempts if row["failed_check"] is not None]
+    return [{"code": row.get("code", "")[:1200], "result": attempt_result(row["failed_check"])}
+            for row in failed[-3:]]
+
+
 class Store:
     def __init__(self, path):
         self.path = path
@@ -275,9 +281,7 @@ class Case:
             return
         verdict = self.data["verdict"]
         replies = self.recordings()
-        failed = [row for row in attempts if row["failed_check"] is not None]
-        earlier_attempts = [{"code": row.get("code", "")[:1200], "result": attempt_result(row["failed_check"])}
-                            for row in failed[-3:]]
+        earlier_attempts = repair_history(attempts)
         attempt = {"number": len(attempts) + 1, "failed_check": "proposal_interrupted", "code": ""}
         attempts.append(attempt)
         self.store.save(self.id, self.state, self.data)

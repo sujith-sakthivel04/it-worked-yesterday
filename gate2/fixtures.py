@@ -69,7 +69,11 @@ def replay(payload):
 
 
 def capture_reply(name):
-    with replay(reply(name)) as url, build_opener(ProxyHandler({})).open(url + REPLY_PATH, timeout=3) as response:
+    return capture_payload(reply(name))
+
+
+def capture_payload(payload):
+    with replay(payload) as url, build_opener(ProxyHandler({})).open(url + REPLY_PATH, timeout=3) as response:
         if response.status != 200 or response.headers.get_content_type() != "application/json":
             raise ValueError("synthetic service returned an unexpected response")
         return archive(response.read())
