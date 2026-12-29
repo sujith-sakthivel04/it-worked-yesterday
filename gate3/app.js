@@ -20,6 +20,7 @@ const failures = {"reference:string_type": "The app expected the reference as te
   "currency:mismatch": "The app rejected the currency in the reply.",
   "reference:digits_only": "The reference wasn't a string of digits.", "rate:invalid": "The app rejected the rate reply."};
 const storageKey = "iwy.current-case";
+const backup = document.documentElement.dataset.mode === "recorded";
 let catalogue = {days: [], replies: [], examples: []};
 let live, replay, mode = "live", screen = "start", shownFilm, polling, serial = 0, sessionChanged = false;
 let replayTimer, unlocked, pendingCancel = false;
@@ -33,6 +34,11 @@ class RequestError extends Error {
 }
 
 async function request(path, value) {
+  if (backup) {
+    const local = {"/api/days": "./api/days.json", "/api/recorded": "./api/recorded.json"}[path];
+    if (!local || value !== undefined) throw new RequestError("Only recorded cases are available here.", 404);
+    path = local;
+  }
   const response = await fetch(path, value === undefined ? {} : {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(value)
   });
@@ -524,6 +530,7 @@ function beginPoll() {
 }
 
 function readyPrompt() {
+  if (backup) return;
   request("/api/health").then(health => {
     if (screen !== "start" && (screen !== "setup" || live && !terminal.has(live.state))) return;
     if (!health.ready) notice("The case worker is not ready. Try again in a moment or watch a recorded case.");
@@ -636,15 +643,10 @@ function playTick() {
   replayTimer = setTimeout(playTick, 125);
 }
 
-async function watchRecorded() {
-  const from = screen;
-  notice("Finding the recorded case.");
-  try {
-    const value = await request("/api/recorded");
+function startRecording(saved, from) {
     stopPlayback();
     mode = "recorded";
     unlocked = null;
-    const saved = value.case;
     const events = (saved.events || []).filter(event => Number.isFinite(event.at));
     const journey = newJourney({day: saved.reveal?.day || saved.day || "monday", complaint: saved.complaint});
     journey.finishedRecording = !events.length;
@@ -660,6 +662,26 @@ async function watchRecorded() {
     notice("");
     if (!events.length) recordedFinal();
     else playTick();
+}
+
+async function watchRecorded() {
+  const from = screen;
+  notice("Finding the recorded case.");
+  try {
+    const value = await request("/api/recorded");
+    const recordings = value.cases || [value.case];
+    if (recordings.length === 1) return startRecording(recordings[0], from);
+    const picker = el("recording-picker");
+    el("recording-options").replaceChildren(...recordings.map(saved => {
+      const day = catalogue.days.find(item => item.id === saved.reveal?.day)?.name || "Recorded day";
+      const title = verdicts[(saved.proof || saved).verdict]?.[0] || "Finished case";
+      const button = node("button", day + " · " + title, "secondary");
+      button.type = "button";
+      button.onclick = () => { picker.close(); startRecording(saved, from); };
+      return button;
+    }));
+    notice("");
+    picker.showModal();
   } catch (error) { notice(error.message + " You can still investigate a day."); }
 }
 
@@ -778,7 +800,7 @@ async function initialise() {
       catalogue = await request("/api/days");
       addOptions();
       el("begin").disabled = false;
-      const restored = readStored();
+      const restored = backup ? null : readStored();
       if (!sessionChanged && restored?.id) {
         live = newJourney(restored);
         if (mode === "live") {

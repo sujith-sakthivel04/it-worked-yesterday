@@ -7,9 +7,9 @@
   <meta property="og:title" content="It worked yesterday.">
   <meta property="og:description" content="Don't roll back your day. Replay it.">
   <title>It Worked Yesterday</title>
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/app.css">
-  <script src="/app.js" defer></script>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./app.css">
+  <script src="./app.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to the case</a>
@@ -30,6 +30,7 @@
         <div class="actions">
           <button type="button" class="primary" id="begin" disabled>Investigate a broken day</button>
           <button type="button" class="secondary" data-recorded>Watch a recorded case</button>
+          <!-- live-version -->
         </div>
         <p class="aside-note">The exchange-rate service is simulated. The computers, tests and results are real.</p>
       </div>
@@ -156,6 +157,10 @@
     <header><h2 id="proof-title">Proof</h2><form method="dialog"><button class="secondary">Close</button></form></header>
     <p>We tested these inputs only.</p>
     <div id="proof-body"></div>
+  </dialog>
+  <dialog id="recording-picker" aria-labelledby="recording-title">
+    <header><h2 id="recording-title">Choose a recorded case</h2><form method="dialog"><button class="secondary">Close</button></form></header>
+    <div id="recording-options"></div>
   </dialog>
   <footer class="wrap">Built on Fly.io Sprites. Box stores the recordings. Groq picks the test and suggests the fix. Code decides every result.</footer>
 </body>

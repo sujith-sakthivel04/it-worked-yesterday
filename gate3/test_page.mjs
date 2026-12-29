@@ -1,6 +1,6 @@
 // Browser checks use the installed Chrome or Edge and Node's built-in WebSocket.
 import assert from "node:assert/strict";
-import {spawn} from "node:child_process";
+import {spawn, spawnSync} from "node:child_process";
 import {createServer} from "node:http";
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
@@ -148,8 +148,10 @@ async function browser(directory) {
     });
     let serial = 0;
     const pending = new Map();
+    const requests = [];
     ws.addEventListener("message", event => {
       const reply = JSON.parse(event.data);
+      if (reply.method === "Network.requestWillBeSent") requests.push(reply.params.request.url);
       const waiter = pending.get(reply.id);
       if (!waiter) return;
       pending.delete(reply.id);
@@ -165,7 +167,7 @@ async function browser(directory) {
       if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description || expression);
       return response.result.value;
     };
-    return {send, evaluate, close: async () => {
+    return {send, evaluate, requests, close: async () => {
       await Promise.race([send("Browser.close").catch(() => {}), sleep(500)]);
       ws.close();
       for (let i = 0; i < 15 && child.exitCode === null; i++) await sleep(100);
@@ -353,3 +355,71 @@ test("the same page displays real saved case evidence and handles interrupted vi
     catch (error) { if (error.code !== "EBUSY" && error.code !== "EPERM") throw error; }
   }
 });
+
+const interpreter = [process.env.IWY_PYTHON, join(root, "..", ".venv-gate2", "Scripts", "python.exe"),
+  join(root, "..", ".venv-gate2", "bin", "python")].find(path => path && existsSync(path));
+
+test("static backup replays and opens proof at both widths from its own subfolder",
+  {skip: !exe || !interpreter, timeout: 80000}, async () => {
+    const evidence = join(root, "..", ".gate3-evidence");
+    mkdirSync(evidence, {recursive: true});
+    const directory = mkdtempSync(join(evidence, "iwy-static-"));
+    const publish = join(directory, "publish");
+    // Re-envelope real local measurements only for the browser's isolated export fixture.
+    const paths = ["both_together", "your_change"].map(name => {
+      const path = join(directory, name + ".json");
+      writeFileSync(path, JSON.stringify({...samples[name], source: "Gate 3 live"}));
+      return path;
+    });
+    const build = spawnSync(interpreter, ["-m", "gate3.static", "--out", publish,
+      ...paths.flatMap(path => ["--recording", path]), "--live-url", "https://example.com/live/"],
+    {cwd: join(root, ".."), encoding: "utf8", windowsHide: true});
+    assert.equal(build.status, 0, build.stderr);
+    const assets = {"/project/": ["index.html", "text/html"], "/project/app.css": ["app.css", "text/css"],
+      "/project/app.js": ["app.js", "application/javascript"], "/project/icon.svg": ["icon.svg", "image/svg+xml"],
+      "/project/api/days.json": ["api/days.json", "application/json"],
+      "/project/api/recorded.json": ["api/recorded.json", "application/json"]};
+    const http = createServer((request, response) => {
+      const match = assets[request.url];
+      if (!match) {
+        response.writeHead(404);
+        response.end();
+        return;
+      }
+      response.writeHead(200, {"Content-Type": match[1] + "; charset=utf-8"});
+      response.end(readFileSync(join(publish, match[0])));
+    });
+    await new Promise(resolve => http.listen(0, "127.0.0.1", resolve));
+    let tab;
+    try {
+      const url = "http://127.0.0.1:" + http.address().port + "/project/";
+      const profile = join(directory, "browser");
+      mkdirSync(profile);
+      tab = await browser(profile);
+      await tab.send("Network.enable");
+      for (const width of [1280, 360]) {
+        await tab.send("Emulation.setDeviceMetricsOverride", {width, height: 850, deviceScaleFactor: 1, mobile: width === 360});
+        const navigation = await tab.send("Page.navigate", {url});
+        assert.equal(navigation.errorText, undefined);
+        await until(() => tab.evaluate("!!document.querySelector('html[data-mode=recorded] #begin:not(:disabled)')"));
+        assert.ok(await tab.evaluate("!el('begin').getClientRects().length && document.body.innerText.includes('Recorded real run')"));
+        assert.ok(await tab.evaluate("document.querySelector('a[href=\"https://example.com/live/\"]').textContent === 'Try the live version'"));
+        await tab.evaluate("document.querySelector('#start [data-recorded]').click()");
+        await until(() => tab.evaluate("el('recording-picker').open"));
+        assert.match(await tab.evaluate("el('recording-options').textContent"), /Monday · It took both\..*Tuesday · It was your change\./s);
+        await tab.evaluate("el('recording-options').querySelector('button').click(); el('speed-eight').click()");
+        await until(() => tab.evaluate("!el('answer').hidden && el('fixed-row').classList.contains('verified')"), 18000);
+        assert.ok(await tab.evaluate("document.documentElement.scrollWidth <= innerWidth"));
+        await tab.evaluate("el('show-proof').click()");
+        assert.ok(await tab.evaluate("el('proof-drawer').open && el('proof-body').textContent.includes('Seven checks')"));
+      }
+      assert.ok(tab.requests.length > 0 && tab.requests.every(request => request.startsWith(url)), tab.requests.join("\n"));
+    } finally {
+      await tab?.close();
+      http.closeAllConnections();
+      http.close();
+      await sleep(800);
+      try { rmSync(directory, {recursive: true, force: true, maxRetries: 5, retryDelay: 300}); }
+      catch (error) { if (error.code !== "EBUSY" && error.code !== "EPERM") throw error; }
+    }
+  });
