@@ -310,6 +310,33 @@ def test_changed_recording_hash_stops_before_any_observation(tmp_path):
     assert result["verdict"] == "not_sure" and "measurements" not in result
 
 
+@pytest.mark.parametrize("failures", [2, 3])
+def test_box_glitch_is_retried_then_reported_with_a_safe_reason(tmp_path, monkeypatch, failures):
+    from gate1.connectors import ConnectorError
+    from gate3 import runtime as module
+
+    waits, tries = [], []
+
+    class FlakyBox(LocalBox):
+        def download(self, file_id):
+            tries.append(file_id)
+            if len(tries) <= failures:
+                raise ConnectorError("connector_http_503")
+            return super().download(file_id)
+
+    monkeypatch.setattr(module, "sleep", waits.append)
+    queue = Queue(tmp_path / "queue.sqlite")
+    case_id, _ = enqueue(queue)
+    runtime, lab, _, _ = worker(tmp_path, queue, factory=FlakyBox)
+    assert runtime.work() and waits == [2, 5]
+    result = queue.public(case_id, 0, proof=True)["proof"]
+    if failures == 2:
+        assert result["verdict"] != "not_sure" and lab.opened
+    else:
+        assert result["verdict"] == "not_sure" and not lab.opened
+        assert (result["reason"], result["box_error"]) == ("box_unavailable", "connector_http_503")
+
+
 @pytest.mark.parametrize("patch", [
     {"day": "upgrade"}, {"day": []}, {"choice": {}}, {"unknown": True}, {"complaint": 5},
     {"complaint": "x" * 321}, {"complaint": TOKEN}, {"choice": "typed", "typed": 1}, {"typed": "1042"},

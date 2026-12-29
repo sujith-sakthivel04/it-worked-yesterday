@@ -2,7 +2,7 @@
 
 import json
 from threading import Event, Thread
-from time import monotonic
+from time import monotonic, sleep
 
 from gate1.connectors import ConnectorError
 from gate2.fixtures import TEST, encode
@@ -47,6 +47,23 @@ class ComputerUnavailable(Exception):
     """The platform declined a temporary computer before evidence was collected."""
 
 
+class BoxUnavailable(Exception):
+    """Box did not answer after every permitted try."""
+
+
+def frozen(box_factory, baseline, case_id, selection, check):
+    # A repeated upload finds the identical file. A hash mismatch is never retried.
+    for pause in (2, 5, None):
+        try:
+            box = box_factory()
+            return box, freeze(box, baseline, case_id, selection)
+        except ConnectorError as exc:
+            if pause is None:
+                raise BoxUnavailable(str(exc)) from None
+            sleep(pause)
+            check()
+
+
 class Runtime:
     def __init__(self, queue, box_factory, model, lab_factory, baseline, original, *, hold, secret=""):
         self.queue, self.box_factory, self.model, self.lab_factory = queue, box_factory, model, lab_factory
@@ -80,8 +97,7 @@ class Runtime:
                 output["message"] = "The worker restarted. I closed its computer, but could not finish the interrupted case."
             else:
                 emit("state", state="FREEZING", message="I am checking the frozen replies from the simulated service.")
-                box = self.box_factory()
-                recordings = freeze(box, self.baseline, case_id, selection)
+                box, recordings = frozen(self.box_factory, self.baseline, case_id, selection, check)
                 check()
                 engine = Investigator(lab, self.model, self.original, emit, check, secret=self.secret)
                 output = scrub(engine.run((1, 2, 3, 4, 5, 6), recordings, job["complaint"]), self.secret)
@@ -92,6 +108,10 @@ class Runtime:
             state, output = "NOT_SURE", {"verdict": "not_sure", "reason": "computer_unavailable",
                 "message": "The temporary computer could not start under the hosting limits. Watch a recorded case.",
                 "missing_evidence": "I could not run the checks on a temporary computer."}
+        except BoxUnavailable as exc:
+            state, output = "NOT_SURE", {"message": "Box did not answer after three tries. I stopped without guessing.",
+                                         "missing_evidence": "The saved replies in Box could not be reached.",
+                                         "verdict": "not_sure", "reason": "box_unavailable", "box_error": str(exc)}
         except (EvidenceError, ConnectorError):
             state, output = "NOT_SURE", {"message": "I could not verify a recording. I stopped without using it.",
                                          "missing_evidence": "An archived reply or its matching hash is unavailable.",
