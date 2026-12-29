@@ -58,10 +58,11 @@ class Model:
 
 
 class FakeFly(Sprites):
-    def __init__(self, *, fork_error=None, changed=False, execute=None):
+    def __init__(self, *, fork_error=None, changed=False, execute=None, owner=OWNER):
         super().__init__(SECRET)
         self.idle = {}
         self.fork_error, self.changed, self.execute = fork_error, changed, execute
+        self.owner = owner
         self.calls = []
 
     @staticmethod
@@ -85,7 +86,7 @@ class FakeFly(Sprites):
             raise ApiError("get", "not_found", 404)
         vm = self.idle[name]
         if not action and method == "GET":
-            return {"name": name, "labels": [OWNER], "status": vm["status"], "backend": "sprites_2",
+            return {"name": name, "labels": [self.owner], "status": vm["status"], "backend": "sprites_2",
                     "config": {"max_cpus": 2, "max_ram_gb": 2.0, "max_disk_gb": 20.0, "ephemeral_disk": True}}
         if not action and method == "DELETE":
             del self.idle[name]
@@ -190,12 +191,12 @@ def test_evidence_and_api_faults_fail_closed(tmp_path, fault, expected):
 
 
 def test_model_adapter_is_right_only_on_third_attempt(tmp_path):
-    model = Model(["import os\n" + SECRET, NO_FIX, GOOD_ADAPTER])
+    model = Model(["import os\n# " + SECRET, NO_FIX, GOOD_ADAPTER])
     worker, _, box, _ = setup_case(tmp_path, model=model)
     result = worker.run()
     assert case.qualified(result)
-    assert [row["failed_check"] for row in result["attempts"]] == ["adapter_policy", "new_reply", None]
-    assert model.feedback == [None, "adapter_policy", "new_reply"]
+    assert [row["failed_check"] for row in result["attempts"]] == ["not allowed: import", "new_reply", None]
+    assert model.feedback == [None, "not allowed: import", "new_reply"]
     assert SECRET.encode() not in next(iter(box.saved.values()))
 
 
@@ -217,10 +218,16 @@ def test_child_goes_in_private_body_and_only_id_is_persisted():
             self.calls.append((method, path, data))
             if path == "/tokens":
                 return {"id": "revocation-id", "token": SECRET}
-            assert "mode=0600" in path
+            if method == "PUT":
+                assert "/fs/write" in path and "mode=0600" in path
+            else:
+                assert data["user"] == "root" and data["argv"][:3] == ["chown", "--", "1000"]
+                return [{"type": "exec", "exit_status": 0}]
 
-        def exec(self, _name, argv):
+        def exec(self, _name, argv, **_):
             assert SECRET not in str(argv)
+            if argv == ["id", "-u"]:
+                return b"1000"
 
     api, state, snapshots = FakeAPI(), {}, []
     run.save_child(api, "iwy-controller-main", state, lambda: snapshots.append(state.copy()))
@@ -239,7 +246,7 @@ def test_budget_reserves_cleanup_and_counts_unresolved_work(tmp_path):
     with pytest.raises(GateError, match=r"\$0.30"):
         ledger.reserve("expensive", "case", 9000)
     assert spend.estimate(spend.SETUP_SECONDS, "setup") + 4 * spend.estimate(spend.CASE_SECONDS, "case") + spend.estimate(60, "teardown") < spend.CAP
-    assert spend.projection() == {"verdict_seconds": 175, "full_seconds": 203, "four_case_reservation": 221_446}
+    assert spend.projection() == {"verdict_seconds": 199, "full_seconds": 234, "four_case_reservation": 221_446}
 
 
 def test_recorder_keeps_the_actual_http_bytes():

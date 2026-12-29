@@ -10,7 +10,8 @@ from time import monotonic, time
 from core_logic import combine, investigate
 from gate1.connectors import ConnectorError
 from gate1.sprites import GateError
-from gate2.adapter import accepted
+from gate2.adapter import accepted, rejection
+from gate2.diagnostics import error_record
 from gate2.fixtures import CHECKPOINTS, PROOFS, REPLY_NAMES, REPLY_PATH, SIGNATURE, TEST, digest, encode, reply
 
 STATES = ("LISTENING", "CONFIRMING", "FREEZING", "REPRODUCING", "SCANNING", "COMPARING", "FIXING", "PROVING")
@@ -103,14 +104,16 @@ class Case:
                 getattr(self, self.state.lower())()
         except KeyboardInterrupt:
             self.advance("CANCELLED", "The owner may stop the case.", "Interrupted the active step.", "The case was cancelled.")
-        except (ConnectorError, GateError, KeyError, OSError, TypeError, ValueError):
-            # Provider error payloads and exception chains may contain credentials.
+        except (ConnectorError, GateError, KeyError, OSError, TypeError, ValueError) as exc:
+            error = error_record(self.state, exc, self.secret)
+            self.data.setdefault("errors", []).append(error)
             self.advance("FAILED", "The current step needs verified evidence.", "Ran the required operation.",
-                         f"{self.state} could not complete.")
+                         f"{error['step']} stopped ({error['error_code']}). {error['message']}")
         finally:
             try:
                 self.lab.cleanup()
-            except (GateError, OSError):
+            except (GateError, OSError) as exc:
+                self.data.setdefault("errors", []).append(error_record("case.cleanup", exc, self.secret))
                 cleanup_ok = False
         if not cleanup_ok:
             self.advance("FAILED", "The run needs verified probe cleanup.", "Tried to remove the case probes.",
@@ -164,7 +167,8 @@ class Case:
             if [entry["checkpoint"] for entry in self.manifest] != list(CHECKPOINTS):
                 raise ValueError("checkpoint manifest mismatch")
             self.recordings()
-        except (ConnectorError, KeyError, OSError, TypeError, ValueError):
+        except (ConnectorError, KeyError, OSError, TypeError, ValueError) as exc:
+            self.data.setdefault("errors", []).append(error_record("FREEZING", exc, self.secret))
             self.advance("NOT_SURE", "Each checkpoint needs its recorded reply.", "Downloaded and checked the Box recordings.",
                          "A recording was missing, inconsistent, or unreadable.")
             return
@@ -190,6 +194,8 @@ class Case:
         with self.lab.open(checkpoint) as probe:
             for key, index in missing:
                 batch = probe.run("batch", replies[index])
+                if "error" in batch:
+                    self.data.setdefault("errors", []).append({"case_state": self.state, **batch["error"]})
                 self.data["pairs"][key] = {"checkpoint": checkpoint, "reply_checkpoint": self.manifest[index]["checkpoint"],
                                            "reply_sha256": self.manifest[index]["sha256"], "test_sha256": digest(encode(TEST)),
                                            "result": batch_result(batch), "batch": batch}
@@ -254,12 +260,16 @@ class Case:
         try:
             source = self.model.propose(self.original, replies[verdict["old_reply"]], replies[-1],
                                         self.data["failure_signature"], feedback)
-        except (ConnectorError, TypeError, ValueError, KeyError, IndexError):
+        except (ConnectorError, TypeError, ValueError, KeyError, IndexError) as exc:
+            self.data.setdefault("errors", []).append(error_record("FIXING", exc, self.secret))
             source = None
-        if not accepted(source) or (self.secret and self.secret in source):
-            attempt["failed_check"] = "adapter_policy"
+        rule = rejection(source)
+        if rule is None and self.secret and self.secret in source:
+            rule = "not allowed: credential"
+        if rule:
+            attempt["failed_check"] = rule
             self.advance("FIXING", "An adapter must stay inside the allowlist.", "Checked Groq's proposal before execution.",
-                         "No executable adapter passed the policy on this attempt.")
+                         f"The adapter was rejected. {rule}.")
             return
         self.data["candidate"] = source
         self.advance("PROVING", "A narrow adapter might accept both valid reply formats.", "Checked the proposed adapter syntax.",
@@ -275,6 +285,8 @@ class Case:
         if "proof" not in attempt:
             with self.lab.open(CHECKPOINTS[-1]) as probe:
                 attempt["proof"] = probe.run("prove", {"code": source, "old": replies[verdict["old_reply"]], "new": replies[-1]})
+            if "error" in attempt["proof"]:
+                self.data.setdefault("errors", []).append({"case_state": self.state, **attempt["proof"]["error"]})
             self.store.save(self.id, self.state, self.data)
         proof = attempt["proof"]
         checks = proof.get("checks", {})

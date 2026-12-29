@@ -13,6 +13,8 @@ SETUP_SECONDS = 480
 CASE_SECONDS = 360
 TEARDOWN_SECONDS = 60
 ALLOWANCES = {"setup": 20_000, "case": 12_000, "teardown": 5_000}
+PROCESS_SECONDS = .85
+FINGERPRINT_PAIR_SECONDS = .5
 
 
 def estimate(seconds, kind):
@@ -21,10 +23,11 @@ def estimate(seconds, kind):
 
 def projection():
     # Measured Gate 1 means for fork, start, delete, reset, Box and trial calls.
-    # Allow five seconds per fork for ownership checks and 0.35 per fresh process.
+    # Allow five seconds per fork for checks and .5 seconds per before/after fingerprint pair.
     open_and_delete = 2.41 + 3.46 + 4.37 + 5
-    verdict_seconds = 5 * open_and_delete + 5 * 7.08 + 10 * 1.22 + 30 * .35 + 6 * 1.54 + 1.77
-    complete_seconds = verdict_seconds + open_and_delete + 1.22 + 9 * .35 + 1.77 + 2.16
+    verdict_seconds = (5 * open_and_delete + 5 * 7.08 + 10 * (1.22 + FINGERPRINT_PAIR_SECONDS)
+                       + 30 * PROCESS_SECONDS + 6 * 1.54 + 1.77)
+    complete_seconds = verdict_seconds + open_and_delete + 1.22 + 9 * PROCESS_SECONDS + 2 * FINGERPRINT_PAIR_SECONDS + 1.77 + 2.16
     return {"verdict_seconds": ceil(verdict_seconds * 1.2), "full_seconds": ceil(complete_seconds * 1.2),
             "four_case_reservation": estimate(SETUP_SECONDS, "setup") + 4 * estimate(CASE_SECONDS, "case")
             + estimate(TEARDOWN_SECONDS, "teardown")}
@@ -48,7 +51,7 @@ class Ledger:
                 if observed[1] is not None or observed[0] <= time():
                     raise GateError("the operation no longer has an active time reservation")
                 return observed[0]
-            active = db.execute("SELECT count(*) FROM reservations WHERE settled IS NULL").fetchone()[0]
+            active = db.execute("SELECT count(*) FROM reservations WHERE settled IS NULL AND kind != 'teardown'").fetchone()[0]
             if active and kind != "teardown":
                 raise GateError("another Gate 2 reservation is unresolved")
             total = db.execute("SELECT coalesce(sum(coalesce(settled, estimate)),0) FROM reservations").fetchone()[0]

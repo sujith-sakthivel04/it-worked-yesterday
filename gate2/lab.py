@@ -6,6 +6,7 @@ import json
 from time import monotonic, sleep
 
 from gate1.sprites import ApiError, DENY_NETWORK, GateError, MAX_CPUS, MAX_DISK_GB, MAX_RAM_GB
+from gate2.diagnostics import error_record
 from gate2.fixtures import encode
 
 CONTROLLER = "iwy-controller-main"
@@ -117,8 +118,8 @@ class Probe:
             result = json.loads(output)
             if not isinstance(result, dict):
                 raise ValueError
-        except (GateError, ValueError):
-            result = {}
+        except (GateError, ValueError) as exc:
+            result = {"error": error_record(f"probe.{action}", exc)}
         count = len(result.get("runs", [])) if action == "batch" else sum(map(len, result.get("runs", {}).values()))
         self.lab.store.count(self.lab.case_id, "runs", count)
         return {**result, "probe": self.name}

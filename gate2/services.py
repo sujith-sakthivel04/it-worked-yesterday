@@ -60,7 +60,8 @@ class Groq:
     def propose(self, original, old, new, failure, feedback):
         _, base = connectors.groq_connector()
         system = (
-            "Propose one Python adapter as raw JSON with only a code string. At most 15 lines. "
+            'Return exactly one JSON object of the form {"code": "..."} with the Python source in "code". '
+            "No Markdown. At most 15 lines. "
             "Import from .reader import read_rate as original_read_rate and define read_rate(payload). "
             "Use only ordinary conditionals, dict, type, isinstance, str, int, bool, and dict.get. "
             "Preserve the reader's validation and delegate to original_read_rate. No other imports or capabilities."
