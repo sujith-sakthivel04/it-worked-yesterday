@@ -1,52 +1,89 @@
-# It Worked Yesterday v2.1 — corrected decision logic
+# It Worked Yesterday
 
-Use this copy of core_logic.py in place of the inline version in Section 6. The original reference_fix.py and test_core_logic.py are included unchanged. test_different_lanes.py adds five regression tests. Your uploaded files remain unchanged.
+It Worked Yesterday finds what broke a demo app by testing earlier and current copies with old and new replies from an outside service.
 
-## Run in the project environment
+[demo clip goes here]
 
-Use Python 3.12 with Pydantic 2 and pytest installed. From the extracted folder run
+## Try it
 
-    python -m pytest -q test_core_logic.py test_different_lanes.py
+- [live link]
+- [recorded backup link]
 
-The suite contains 89 cases including parameter expansions. The review environment lacked pytest, so a temporary local runner expanded the supplied parameters and used unittest.assertRaises for the exception checks. All 84 original cases and five additions passed on the corrected code. Run the actual pytest command in the build environment.
+Allow 2 to 3 minutes for the main live case. The number of live cases is limited.
 
-## What changed
+## The idea
 
-The historical comparison uses three distinct checkpoints, any of which can coincide.
+Pick Monday and a number reply. The older app accepts either reply, and today's app still works with the old reply. Only today's app with the new reply fails.
 
-- last_good identifies the latest checkpoint that works with its own response.
-- last_compatible identifies the latest checkpoint that accepts today's response.
-- baseline identifies the latest checkpoint passing both tests. It supplies the historical application for the comparison matrix when available.
+| App | Old reply | New reply |
+|---|---|---|
+| Before your change | Works | Works |
+| After your change | Works | Fails |
+| After the fix | Works | Works |
 
-Only last_compatible determines the beginning of the latest continuous failure streak against today's reply. The new tests independently check both dates on 6,561 pairs of five-checkpoint histories ending with a confirmed failure. On the original four-checkpoint simulator, 4,182 of 20,736 histories reached a joint baseline. The old code missed 672 fragility dates among those 4,182. The corrected code missed zero on that subset. These counts describe simulated dates, not root-cause accuracy or production reliability.
+The first two rows show why it took both changes. The last row shows what the repair test verifies.
 
-The patch also requires three passes without failure signatures or three failures with equal, nonblank string signatures. Unrelated failures and missing recordings must be marked unknown by the caller before aggregation. A missing historical observation that could hide a jointly passing checkpoint now blocks an unsupported external-only conclusion.
+## How a case runs
 
-## Example
+1. Pick a day and a reply, then describe what stopped working. A lock code records your choices before the case begins.
+2. Confirm the suggested settle-up test. The worker checks the saved replies before using them.
+3. Run the test on today's copy. If it fails consistently, work back through older copies with their own replies and today's reply.
+4. Test the older and current app with both replies. Code compares the outcomes and reports when evidence is missing.
+5. Try a small fix when the cause allows one. Test both replies, check that today's work is still there, and remove the fix to see whether the failure returns.
+6. Open the proof to see the runs, the checks, and the original choices.
 
-In human checkpoint numbers, the recorded replies yield P F P F. Replaying today's response gives P P F F. The matrix uses checkpoint 1, today's reply last worked at checkpoint 2, incompatibility first appears at checkpoint 3, and the current observed failure starts at checkpoint 4. The Python indices start at zero. Add one only for display.
+## Why Fly.io Sprites
 
-## Gate 1 handoff
+A checkpoint saves a copy of the app. A fork opens that copy for testing. The worker starts from a clean fork or resets it before the next test, so earlier tests do not change the result.
 
-1. Use the corrected module and run both test files. Preserve the new timing example.
-2. Pin the selected day's final checkpoint ID and accepted response before any experiment. Keep visitor input immutable per case. Restrict history to the selected day. The current patient disk can belong to a different day.
-3. Store the app checkpoint ID and response source ID independently for every comparison. If they come from different points in history, label the experiment as a replay. A passing comparison does not establish that the pair was actually observed together.
-4. Expose the timing and verdict separately. A matrix establishes an interaction for selected snapshots and inputs. To name a dependency specifically, isolate it in a controlled trial with the rest of the app fixed.
-5. Keep the input contract visible. The reference reader enforces 1–20 ASCII digits after normalization, while the proposed text box permits up to 40 characters of raw JSON. Reject invalid JSON before starting a case.
-6. For live verification, use the pinned environments and run the four cells, clean reset, Box retrieval, model call and repair checks. Repeat with the dependency upgrade first and the response change first. Keep synthetic inputs and results clearly labelled.
+## Connectors
 
-The reviewer also ran 99 upgrade and response positions with the actual reader functions, using Pydantic 2.13.4 and its v1 compatibility module 1.10.26. All gave the combined verdict and expected dates. The plan's exact pinned versions, full app, cloud environment, connector use and interactive controls have yet to be verified in this review.
+- **Box** keeps the saved service replies and the finished case record.
+- **Groq** runs `openai/gpt-oss-20b` to choose a test for the complaint and suggest a small fix.
 
-## Recorded backup
+Code uses the test results to decide the cause and whether a fix passes.
 
-Export a finished Gate 3 live case first, then build the backup folder.
+## Results
+
+| Evaluation | Result |
+|---|---|
+| Synthetic local cases | 20 of 20 correct, including 4 expected “not sure” results. 7 fixes passed. |
+| Held-out local cases | 8 of 8 correct. 3 fixes passed. Both local sets used a stand-in for the AI. |
+| Live cases on Fly | 6 of 7 found the expected cause. 5 fixes passed, 1 fix failed, and 1 case stopped before testing when a Box reply could not be verified. A separate setup stopped at the Box check. |
+| Rollback to the latest copy that worked with its own reply | Today's reply worked in 6, failed in 11, and was unknown or had no qualifying copy in 3. A copy that accepted today's reply was found in 10 cases. |
+| App history only | 3 right, 5 wrong, 12 unable to answer. |
+| AI reading only the difference, run 2 | 1 right, 6 unsure when an answer was expected, 13 confidently wrong, 0 without an answer. |
+
+All live verdicts came from Monday with a number reply. [Full evaluation, including the first AI run](eval/RESULTS.md)
+
+## What is simulated
+
+The exchange-rate service is simulated. Trip Kitty is a demo app with two prepared days. The computers, library versions, tests, and measured results are real.
+
+## Limits
+
+The project supports one small demo app, one kind of test, and a small set of fixes. It runs one case at a time. It cannot investigate your own app yet.
+
+## Safety
+
+The worker uses a short-lived child token limited to `iwy-lab-`. Case reservations count against a spending limit. Deployment keys stay out of the repository.
+
+## Developer setup
+
+Use Python 3.12. Create the two pinned environments from the repository root in PowerShell.
 
 ```powershell
-python -m gate3.static --out backup --recording .gate3-evidence/recorded.json
+py -3.12 -m venv .venv-gate2
+py -3.12 -m venv .venv-gate2-v1
+.\.venv-gate2\Scripts\python.exe -m pip install -r patient/trip_kitty/requirements.txt pydantic==2.14.4 pytest
+.\.venv-gate2-v1\Scripts\python.exe -m pip install -r patient/trip_kitty/requirements.txt pydantic==1.10.27 pytest
+.\.venv-gate2\Scripts\python.exe -m gate3.local
 ```
 
-Repeat `--recording` for up to four distinct exports. The builder verifies the choice lock and rejects files that would change under the privacy scrub. Use `--live-url` with an HTTPS address to add a link. Upload the contents of the output directory together. The same files also work under a subfolder.
+Open the [local test page](http://127.0.0.1:8080). The local server uses stand-ins for Fly, Box, and Groq.
 
-The static page uses a meta Content Security Policy for its local assets, data, and disabled form actions. Browsers only accept frame-ancestor restrictions in an HTTP header. A static host can set `frame-ancestors 'none'` in its Content Security Policy header to retain the live page's embedding restriction.
+[Gate 1 checks](gate1/README.md) · [Gate 2 case runner](gate2/README.md) · [Gate 3 deployment and recorded backup](gate3/README.md) · [Decision logic](docs/DECISION_LOGIC.md) · [MIT license](LICENSE)
 
-[Synthetic evaluation results](eval/RESULTS.md) · [Gate 3 operator guide](gate3/README.md)
+## AI tools
+
+Built with help from ChatGPT Codex and Claude. Claude also wrote the evaluation cases.

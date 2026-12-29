@@ -73,3 +73,17 @@ The browser tests use the installed Chromium browser and Node's built-in APIs. S
 ```powershell
 node --test gate3/test_page.mjs
 ```
+
+## Recorded backup
+
+Export a finished Gate 3 live case first, then build the backup folder.
+
+```powershell
+python -m gate3.static --out backup --recording .gate3-evidence/recorded.json
+```
+
+Repeat `--recording` for up to four distinct exports. The builder verifies the choice lock and rejects files that would change under the privacy scrub. Use `--live-url` with an HTTPS address to add a link. Upload the contents of the output directory together. The same files also work under a subfolder.
+
+The static page uses a meta Content Security Policy for its local assets, data, and disabled form actions. Browsers only accept frame-ancestor restrictions in an HTTP header. A static host can set `frame-ancestors 'none'` in its Content Security Policy header to retain the live page's embedding restriction.
+
+[Synthetic evaluation results](../eval/RESULTS.md) · [Gate 3 operator guide](README.md)
