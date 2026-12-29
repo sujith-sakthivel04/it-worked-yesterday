@@ -1,0 +1,4 @@
+# Preserve the supplied result files byte for byte, including the published hash.
+/ai-comparison.json -text
+/held-out-cases.json -text
+/held-out-results.json -text

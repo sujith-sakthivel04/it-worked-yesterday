@@ -72,3 +72,41 @@ def test_ai_baseline_reports_a_safe_reason(monkeypatch, capsys):
     monkeypatch.setattr(ai.sys, "argv", ["ai", '{"library":null,"settings":[],"reply":[]}'])
     ai.main()
     assert json.loads(capsys.readouterr().out)["reason"] == "connector_http_429"
+
+
+def test_report_uses_saved_comparison_counts(tmp_path):
+    local = json.loads((cases.DEFAULT.parent / "results.json").read_bytes())
+    comparison = {
+        "model": "fixture-model",
+        "run_1": {"why_not": "The answer choices were not defined.",
+                  "counts": {"right": 2, "confidently_wrong": 8, "no_answer": 10}},
+        "run_2": {"counts": {"right": 3, "not_sure_when_an_answer_was_expected": 4,
+                              "confidently_wrong": 11, "no_answer": 2}},
+    }
+    (tmp_path / "ai-comparison.json").write_text(json.dumps(comparison), encoding="utf-8")
+    (tmp_path / "held-out-results.json").write_text(json.dumps({
+        "counts": {"correct": 7, "cases": 9, "fixes_proved": 2},
+    }), encoding="utf-8")
+    report = run.markdown(local["counts"], local["cases"], directory=tmp_path)
+    assert "Run 2 is the comparison. 3 right, 4 not sure when an answer was expected, 11 confidently wrong, and 2 without an answer." in report
+    assert "Run 1 was not a fair test. The answer choices were not defined. Its counts were 2 right, 8 confidently wrong, and 10 without an answer." in report
+    assert "7 of 9 correct, 2 fixes proved" in report
+    assert report.index("## Live runs on Fly") > report.index("## Held-out local cases")
+    assert report.startswith("# Evaluation results\n\n**20/20 correct")
+
+
+def test_report_marks_missing_saved_runs_as_not_run(tmp_path):
+    local = json.loads((cases.DEFAULT.parent / "results.json").read_bytes())
+    report = run.markdown(local["counts"], local["cases"], directory=tmp_path)
+    assert "AI reading only the difference: not run yet." in report
+    assert "Held-out evaluation: not run yet." in report
+    assert "## Live runs on Fly" in report
+
+
+def test_committed_report_rebuilds_from_unchanged_inputs():
+    from hashlib import sha256
+
+    directory = cases.DEFAULT.parent
+    local = json.loads((directory / "results.json").read_bytes())
+    assert sha256((directory / "held-out-cases.json").read_bytes()).hexdigest() == run.HELD_OUT
+    assert run.markdown(local["counts"], local["cases"]) == (directory / "RESULTS.md").read_text(encoding="utf-8")

@@ -9,7 +9,6 @@ Held-out file SHA-256: f41394e01b5c3a17d9be2b797e61fadffd7506dac1e19e2070080c748
 - Full rollback to the newest copy that worked with its own reply. The current reply worked in 6, failed in 11, and was unknown or had no such copy in 3.
 - Newest copy that accepted today's reply. Found in 10; no verified copy in 10.
 - App history only. 3 right, 5 wrong, 12 unable to answer.
-- AI reading only the difference. not run yet
 
 Per-case rollback losses and measured outcomes are in [results.json](results.json).
 
@@ -18,3 +17,32 @@ The missing middle observation put the beginning of the failure at checkpoints 5
 ## Misses
 
 None.
+
+## AI reading only the difference
+
+Run 2 is the comparison. 1 right, 6 not sure when an answer was expected, 13 confidently wrong, and 0 without an answer.
+
+Run 1 was not a fair test. The six answers were not defined for the model, and questions were sent without waiting. The cause of the nine missing answers was not recorded. Its counts were 1 right, 10 confidently wrong, and 9 without an answer.
+
+One small model (`openai/gpt-oss-20b`) got one scored attempt per case. It saw only the differences and could not run anything.
+Some cases cannot be solved from the differences alone. Guessing from a diff offers weaker evidence than running the copies.
+These results apply to this model and test setup.
+
+[Saved AI comparison](ai-comparison.json)
+
+## Held-out local cases
+
+8 of 8 correct, 3 fixes proved. This used the same local setup and a stand-in for the AI.
+The cases were written before the evaluation code existed. Their hash was recorded before they were run.
+
+[Held-out cases](held-out-cases.json) · [Saved held-out results](held-out-results.json)
+
+## Live runs on Fly
+
+The operator counted these runs from their records.
+
+- Seven cases started. Six found the expected cause. Five of those six also proved a fix.
+- In one of the six cases that found the expected cause, the AI-written fix did not pass.
+- The Tuesday case stopped after 15 seconds because a saved reply in Box could not be verified. No test computer was opened. The reason was not recorded. A Box check passed minutes later, and a retry has since been added.
+- Every case that returned a live verdict used Monday with a number reply. Tuesday and the other reply choices have yet to produce a live verdict.
+- One Gate 3 setup failed at the Box check before any case ran.

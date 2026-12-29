@@ -1,0 +1,384 @@
+{
+  "counts": {
+    "cases": 8,
+    "correct": 8,
+    "misses": 0,
+    "confidently_wrong": 0,
+    "not_sure": 0,
+    "fixes_proved": 3,
+    "rollback": {
+      "newest_own": {
+        "works": 3,
+        "broken": 5,
+        "unknown": 0
+      },
+      "newest_today": {
+        "works": 4,
+        "broken": 0,
+        "unknown": 4
+      }
+    },
+    "app_history": {
+      "right": 2,
+      "wrong": 1,
+      "unable": 5
+    },
+    "ai_difference_only": "not run yet"
+  },
+  "cases": [
+    {
+      "id": "held-01",
+      "expected": "both_together",
+      "actual": "both_together",
+      "matches_expected": true,
+      "outcome": "correct",
+      "four_squares": {
+        "old_old": "P",
+        "old_new": "P",
+        "today_old": "P",
+        "today_new": "F"
+      },
+      "failure_began": [
+        6,
+        6
+      ],
+      "fix_proved": true,
+      "seconds": 26.23,
+      "rollback": {
+        "newest_own": {
+          "position": 5,
+          "today_reply": "F",
+          "lost": [
+            "poster",
+            "new expense"
+          ]
+        },
+        "newest_today": {
+          "position": 2,
+          "today_reply": "P",
+          "lost": [
+            "library upgrade",
+            "notes",
+            "poster",
+            "new expense"
+          ]
+        }
+      },
+      "app_history": {
+        "verdict": "your_change",
+        "today_lane": [
+          "P",
+          "P",
+          "F",
+          "F",
+          "F",
+          "F"
+        ]
+      }
+    },
+    {
+      "id": "held-02",
+      "expected": "cannot_reproduce",
+      "actual": "cannot_reproduce",
+      "matches_expected": true,
+      "outcome": "correct",
+      "four_squares": {
+        "old_old": null,
+        "old_new": null,
+        "today_old": null,
+        "today_new": "P"
+      },
+      "failure_began": [],
+      "fix_proved": false,
+      "seconds": 1.99,
+      "rollback": {
+        "newest_own": {
+          "position": 6,
+          "today_reply": "P",
+          "lost": []
+        },
+        "newest_today": {
+          "position": 6,
+          "today_reply": "P",
+          "lost": []
+        }
+      },
+      "app_history": {
+        "verdict": null,
+        "today_lane": [
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P"
+        ]
+      }
+    },
+    {
+      "id": "held-03",
+      "expected": "outside_change",
+      "actual": "outside_change",
+      "matches_expected": true,
+      "outcome": "correct",
+      "four_squares": {
+        "old_old": "P",
+        "old_new": "F",
+        "today_old": "P",
+        "today_new": "F"
+      },
+      "failure_began": [
+        6,
+        6
+      ],
+      "fix_proved": false,
+      "seconds": 24.181,
+      "rollback": {
+        "newest_own": {
+          "position": 5,
+          "today_reply": "F",
+          "lost": [
+            "poster",
+            "new expense"
+          ]
+        },
+        "newest_today": null
+      },
+      "app_history": {
+        "verdict": null,
+        "today_lane": [
+          "F",
+          "F",
+          "F",
+          "F",
+          "F",
+          "F"
+        ]
+      }
+    },
+    {
+      "id": "held-04",
+      "expected": "your_change",
+      "actual": "your_change",
+      "matches_expected": true,
+      "outcome": "correct",
+      "four_squares": {
+        "old_old": "P",
+        "old_new": "P",
+        "today_old": "F",
+        "today_new": "F"
+      },
+      "failure_began": [
+        3,
+        3
+      ],
+      "fix_proved": true,
+      "seconds": 33.896,
+      "rollback": {
+        "newest_own": {
+          "position": 2,
+          "today_reply": "P",
+          "lost": [
+            "notes",
+            "poster",
+            "new expense"
+          ]
+        },
+        "newest_today": {
+          "position": 2,
+          "today_reply": "P",
+          "lost": [
+            "notes",
+            "poster",
+            "new expense"
+          ]
+        }
+      },
+      "app_history": {
+        "verdict": "your_change",
+        "today_lane": [
+          "P",
+          "P",
+          "F",
+          "F",
+          "F",
+          "F"
+        ]
+      }
+    },
+    {
+      "id": "held-05",
+      "expected": "either_one",
+      "actual": "either_one",
+      "matches_expected": true,
+      "outcome": "correct",
+      "four_squares": {
+        "old_old": "P",
+        "old_new": "F",
+        "today_old": "F",
+        "today_new": "F"
+      },
+      "failure_began": [
+        3,
+        3
+      ],
+      "fix_proved": false,
+      "seconds": 24.688,
+      "rollback": {
+        "newest_own": {
+          "position": 2,
+          "today_reply": "F",
+          "lost": [
+            "notes",
+            "poster",
+            "new expense"
+          ]
+        },
+        "newest_today": null
+      },
+      "app_history": {
+        "verdict": null,
+        "today_lane": [
+          "F",
+          "F",
+          "F",
+          "F",
+          "F",
+          "F"
+        ]
+      }
+    },
+    {
+      "id": "held-06",
+      "expected": "outside_change",
+      "actual": "outside_change",
+      "matches_expected": true,
+      "outcome": "correct",
+      "four_squares": {
+        "old_old": "P",
+        "old_new": "F",
+        "today_old": "P",
+        "today_new": "F"
+      },
+      "failure_began": [
+        6,
+        6
+      ],
+      "fix_proved": false,
+      "seconds": 24.836,
+      "rollback": {
+        "newest_own": {
+          "position": 5,
+          "today_reply": "F",
+          "lost": [
+            "poster",
+            "new expense"
+          ]
+        },
+        "newest_today": null
+      },
+      "app_history": {
+        "verdict": null,
+        "today_lane": [
+          "F",
+          "F",
+          "F",
+          "F",
+          "F",
+          "F"
+        ]
+      }
+    },
+    {
+      "id": "held-07",
+      "expected": "outside_change",
+      "actual": "outside_change",
+      "matches_expected": true,
+      "outcome": "correct",
+      "four_squares": {
+        "old_old": "P",
+        "old_new": "F",
+        "today_old": "P",
+        "today_new": "F"
+      },
+      "failure_began": [
+        6,
+        6
+      ],
+      "fix_proved": false,
+      "seconds": 24.929,
+      "rollback": {
+        "newest_own": {
+          "position": 5,
+          "today_reply": "F",
+          "lost": [
+            "poster",
+            "new expense"
+          ]
+        },
+        "newest_today": null
+      },
+      "app_history": {
+        "verdict": null,
+        "today_lane": [
+          "F",
+          "F",
+          "F",
+          "F",
+          "F",
+          "F"
+        ]
+      }
+    },
+    {
+      "id": "held-08",
+      "expected": "your_change",
+      "actual": "your_change",
+      "matches_expected": true,
+      "outcome": "correct",
+      "four_squares": {
+        "old_old": "P",
+        "old_new": "P",
+        "today_old": "F",
+        "today_new": "F"
+      },
+      "failure_began": [
+        3,
+        3
+      ],
+      "fix_proved": true,
+      "seconds": 33.226,
+      "rollback": {
+        "newest_own": {
+          "position": 2,
+          "today_reply": "P",
+          "lost": [
+            "notes",
+            "poster",
+            "new expense"
+          ]
+        },
+        "newest_today": {
+          "position": 2,
+          "today_reply": "P",
+          "lost": [
+            "notes",
+            "poster",
+            "new expense"
+          ]
+        }
+      },
+      "app_history": {
+        "verdict": "your_change",
+        "today_lane": [
+          "P",
+          "P",
+          "F",
+          "F",
+          "F",
+          "F"
+        ]
+      }
+    }
+  ]
+}

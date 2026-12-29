@@ -145,7 +145,49 @@ def summarize(rows):
                             "unable": app.count(None)}, "ai_difference_only": "not run yet"}
 
 
-def markdown(counts, rows):
+def saved_result(directory, name):
+    try:
+        return json.loads((directory / name).read_bytes())
+    except FileNotFoundError:
+        return None
+
+
+def ai_results(document):
+    if document is None:
+        return ["AI reading only the difference: not run yet."]
+    first, second = (document[key] for key in ("run_1", "run_2"))
+    comparison = second["counts"]
+    earlier = first["counts"]
+    return [
+        f"Run 2 is the comparison. {comparison['right']} right, "
+        f"{comparison['not_sure_when_an_answer_was_expected']} not sure when an answer was expected, "
+        f"{comparison['confidently_wrong']} confidently wrong, and {comparison['no_answer']} without an answer.",
+        "",
+        f"Run 1 was not a fair test. {first['why_not']} Its counts were "
+        f"{earlier['right']} right, {earlier['confidently_wrong']} confidently wrong, and {earlier['no_answer']} without an answer.",
+        "",
+        f"One small model (`{document['model']}`) got one scored attempt per case. It saw only the differences and could not run anything.",
+        "Some cases cannot be solved from the differences alone. Guessing from a diff offers weaker evidence than running the copies.",
+        "These results apply to this model and test setup.",
+        "",
+        "[Saved AI comparison](ai-comparison.json)",
+    ]
+
+
+def held_out_results(document):
+    if document is None:
+        return ["Held-out evaluation: not run yet."]
+    counts = document["counts"]
+    return [
+        f"{counts['correct']} of {counts['cases']} correct, {counts['fixes_proved']} fixes proved. "
+        "This used the same local setup and a stand-in for the AI.",
+        "The cases were written before the evaluation code existed. Their hash was recorded before they were run.",
+        "",
+        "[Held-out cases](held-out-cases.json) · [Saved held-out results](held-out-results.json)",
+    ]
+
+
+def markdown(counts, rows, *, directory=DEFAULT.parent):
     own, today = (counts["rollback"][key] for key in ("newest_own", "newest_today"))
     app = counts["app_history"]
     lines = ["# Evaluation results", "",
@@ -157,7 +199,6 @@ def markdown(counts, rows):
              f"failed in {own['broken']}, and was unknown or had no such copy in {own['unknown']}.",
              f"- Newest copy that accepted today's reply. Found in {today['works']}; no verified copy in {today['unknown']}.",
              f"- App history only. {app['right']} right, {app['wrong']} wrong, {app['unable']} unable to answer.",
-             "- AI reading only the difference. not run yet",
              "", "Per-case rollback losses and measured outcomes are in [results.json](results.json).", ""]
     for row in rows:
         if row["id"] == "unknown-in-the-middle" and len(row["failure_began"]) == 2:
@@ -167,6 +208,17 @@ def markdown(counts, rows):
     lines += ["## Misses", ""]
     lines += [f"- `{r['id']}` expected `{r['expected']}`, observed `{r['actual']}` (failure range {r['failure_began'] or 'unavailable'})."
               for r in rows if not r["matches_expected"]] or ["None."]
+    lines += ["", "## AI reading only the difference", "", *ai_results(saved_result(directory, "ai-comparison.json")),
+              "", "## Held-out local cases", "", *held_out_results(saved_result(directory, "held-out-results.json")),
+              "", "## Live runs on Fly", "", "The operator counted these runs from their records.",
+              "", "- Seven cases started. Six found the expected cause. Five of those six also proved a fix.",
+              "- In one of the six cases that found the expected cause, the AI-written fix did not pass.",
+              "- The Tuesday case stopped after 15 seconds because a saved reply in Box could not be verified. "
+              "No test computer was opened. The reason was not recorded. A Box check passed minutes later, "
+              "and a retry has since been added.",
+              "- Every case that returned a live verdict used Monday with a number reply. "
+              "Tuesday and the other reply choices have yet to produce a live verdict.",
+              "- One Gate 3 setup failed at the Box check before any case ran."]
     return "\n".join(lines) + "\n"
 
 

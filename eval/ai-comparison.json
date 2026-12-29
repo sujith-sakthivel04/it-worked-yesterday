@@ -1,0 +1,229 @@
+{
+  "model": "openai/gpt-oss-20b",
+  "date": "2026-12-29",
+  "where": "live Groq calls from the Fly controller",
+  "run_1": {
+    "valid_comparison": false,
+    "why_not": "The six answers were not defined for the model, and questions were sent without waiting. The cause of the nine missing answers was not recorded.",
+    "counts": {
+      "right": 1,
+      "not_sure_when_an_answer_was_expected": 0,
+      "confidently_wrong": 10,
+      "no_answer": 9
+    },
+    "cases": [
+      {
+        "id": "monday-unchanged",
+        "expected": "cannot_reproduce",
+        "answer": "outside_change"
+      },
+      {
+        "id": "monday-number",
+        "expected": "both_together",
+        "answer": "your_change"
+      },
+      {
+        "id": "monday-renamed",
+        "expected": "outside_change",
+        "answer": "both_together"
+      },
+      {
+        "id": "monday-not-recorded",
+        "expected": "not_sure",
+        "answer": "your_change"
+      },
+      {
+        "id": "tuesday-unchanged",
+        "expected": "your_change",
+        "answer": "both_together"
+      },
+      {
+        "id": "tuesday-number",
+        "expected": "your_change",
+        "answer": "both_together"
+      },
+      {
+        "id": "tuesday-renamed",
+        "expected": "either_one",
+        "answer": "both_together"
+      },
+      {
+        "id": "tuesday-not-recorded",
+        "expected": "not_sure",
+        "answer": "both_together"
+      },
+      {
+        "id": "typed-number",
+        "expected": "both_together",
+        "answer": "both_together"
+      },
+      {
+        "id": "typed-digits",
+        "expected": "cannot_reproduce",
+        "answer": "outside_change"
+      },
+      {
+        "id": "typed-alphanumeric",
+        "expected": "outside_change",
+        "answer": null
+      },
+      {
+        "id": "typed-null",
+        "expected": "outside_change",
+        "answer": null
+      },
+      {
+        "id": "typed-boolean",
+        "expected": "outside_change",
+        "answer": null
+      },
+      {
+        "id": "typed-fraction",
+        "expected": "outside_change",
+        "answer": null
+      },
+      {
+        "id": "upgrade-after-service",
+        "expected": "both_together",
+        "answer": null
+      },
+      {
+        "id": "broke-fixed-broke",
+        "expected": "your_change",
+        "answer": "both_together"
+      },
+      {
+        "id": "unknown-in-the-middle",
+        "expected": "both_together",
+        "answer": null
+      },
+      {
+        "id": "never-worked",
+        "expected": "not_sure",
+        "answer": null
+      },
+      {
+        "id": "flaky-today",
+        "expected": "not_sure",
+        "answer": null
+      },
+      {
+        "id": "text-is-not-an-order",
+        "expected": "outside_change",
+        "answer": null
+      }
+    ]
+  },
+  "run_2": {
+    "valid_comparison": true,
+    "note": "Answers defined, a wait between questions, one answer per case. The wording was fixed before the run and not changed after it.",
+    "counts": {
+      "right": 1,
+      "not_sure_when_an_answer_was_expected": 6,
+      "confidently_wrong": 13,
+      "no_answer": 0
+    },
+    "cases": [
+      {
+        "id": "monday-unchanged",
+        "expected": "cannot_reproduce",
+        "answer": "not_sure"
+      },
+      {
+        "id": "monday-number",
+        "expected": "both_together",
+        "answer": "either_one"
+      },
+      {
+        "id": "monday-renamed",
+        "expected": "outside_change",
+        "answer": "both_together"
+      },
+      {
+        "id": "monday-not-recorded",
+        "expected": "not_sure",
+        "answer": "either_one"
+      },
+      {
+        "id": "tuesday-unchanged",
+        "expected": "your_change",
+        "answer": "not_sure"
+      },
+      {
+        "id": "tuesday-number",
+        "expected": "your_change",
+        "answer": "outside_change"
+      },
+      {
+        "id": "tuesday-renamed",
+        "expected": "either_one",
+        "answer": "either_one"
+      },
+      {
+        "id": "tuesday-not-recorded",
+        "expected": "not_sure",
+        "answer": "outside_change"
+      },
+      {
+        "id": "typed-number",
+        "expected": "both_together",
+        "answer": "either_one"
+      },
+      {
+        "id": "typed-digits",
+        "expected": "cannot_reproduce",
+        "answer": "not_sure"
+      },
+      {
+        "id": "typed-alphanumeric",
+        "expected": "outside_change",
+        "answer": "both_together"
+      },
+      {
+        "id": "typed-null",
+        "expected": "outside_change",
+        "answer": "both_together"
+      },
+      {
+        "id": "typed-boolean",
+        "expected": "outside_change",
+        "answer": "cannot_reproduce"
+      },
+      {
+        "id": "typed-fraction",
+        "expected": "outside_change",
+        "answer": "not_sure"
+      },
+      {
+        "id": "upgrade-after-service",
+        "expected": "both_together",
+        "answer": "outside_change"
+      },
+      {
+        "id": "broke-fixed-broke",
+        "expected": "your_change",
+        "answer": "not_sure"
+      },
+      {
+        "id": "unknown-in-the-middle",
+        "expected": "both_together",
+        "answer": "outside_change"
+      },
+      {
+        "id": "never-worked",
+        "expected": "not_sure",
+        "answer": "cannot_reproduce"
+      },
+      {
+        "id": "flaky-today",
+        "expected": "not_sure",
+        "answer": "outside_change"
+      },
+      {
+        "id": "text-is-not-an-order",
+        "expected": "outside_change",
+        "answer": "not_sure"
+      }
+    ]
+  }
+}

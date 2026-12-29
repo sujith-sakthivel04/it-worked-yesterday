@@ -1,0 +1,10 @@
+[
+  {"id": "held-01", "day": "monday", "choice": "typed", "typed": "0", "expected": "both_together"},
+  {"id": "held-02", "day": "monday", "choice": "typed", "typed": "\"00042\"", "expected": "cannot_reproduce"},
+  {"id": "held-03", "day": "monday", "choice": "typed", "typed": "-7", "expected": "outside_change"},
+  {"id": "held-04", "day": "tuesday", "choice": "typed", "typed": "90210", "expected": "your_change"},
+  {"id": "held-05", "day": "tuesday", "choice": "typed", "typed": "\"seven\"", "expected": "either_one"},
+  {"id": "held-06", "day": "monday", "choice": "typed", "typed": "123456789012345678901", "expected": "outside_change"},
+  {"id": "held-07", "day": "monday", "choice": "typed", "typed": "\"\u0663\u0664\u0665\"", "expected": "outside_change"},
+  {"id": "held-08", "day": "tuesday", "choice": "typed", "typed": "\"314159\"", "expected": "your_change"}
+]
