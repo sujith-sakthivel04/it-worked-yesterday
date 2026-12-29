@@ -317,7 +317,9 @@ test("the same page displays real saved case evidence and handles interrupted vi
       await watch();
       await until(() => seen("answer"));
       assert.match(await read("recorded-controls"), /Recorded real run.*99/s);
-      assert.equal(await seen("film-area"), false);
+      assert.equal(await seen("film-area"), true);
+      assert.match(await read("today-6"), /broken/);
+      assert.equal(await seen("notebook"), false);
       assert.equal(await seen("pause"), false);
       await click("back-live");
       current.recorded = samples.both_together;

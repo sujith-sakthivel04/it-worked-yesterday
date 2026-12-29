@@ -64,6 +64,7 @@ function show(name, focus = false) {
   for (const section of ["start", "setup", "investigate", "answer"]) {
     el(section).hidden = section !== name && !(name === "answer" && section === "investigate");
   }
+  el("short-answer").hidden = name !== "answer";
   el("recorded-controls").hidden = mode !== "recorded";
   if (focus && changed) el(name).querySelector("[tabindex='-1']")?.focus();
 }
@@ -293,6 +294,13 @@ function markResult(cell, result, empty = "") {
   for (const style of ["works", "broken", "unknown"]) cell.classList.toggle(style, shown?.[1] === style);
 }
 
+function showFrame(position) {
+  const frame = el("frame-" + position);
+  if (!frame) return;
+  const label = el("film").querySelector("th").offsetWidth;
+  el("film-scroll").scrollLeft = frame.offsetLeft - label - 12;
+}
+
 function renderFilm(journey, done) {
   if (shownFilm !== journey) framesFor(journey);
   const fragile = journey.verdict ? boundary(journey, "today") : null;
@@ -310,6 +318,11 @@ function renderFilm(journey, done) {
       markResult(el(lane + "-" + position), journey.lanes.get(position + ":" + lane)?.result, done ? "not needed" : "");
     }
   }
+  const watched = done ? fragile || failed || 6 : journey.active;
+  if (watched && watched !== journey.watched) {
+    journey.watched = watched;
+    showFrame(watched);
+  }
 }
 
 function renderJourney(journey, finished = false) {
@@ -325,8 +338,8 @@ function renderJourney(journey, finished = false) {
   el("queue-recorded").hidden = !queued;
   el("cancel-live").hidden = mode !== "live" || finished;
   el("cancel-live").disabled = pendingCancel;
-  el("film-area").hidden = !!journey.finishedRecording;
-  if (!journey.finishedRecording) renderFilm(journey, finished || !!journey.verdict);
+  el("notebook").hidden = !!journey.finishedRecording;
+  renderFilm(journey, finished || !!journey.verdict);
   ["a", "b", "c", "d"].forEach((id, index) => markResult(el(id), journey.cells[index], "—"));
   ["e", "f"].forEach((id, index) => markResult(el(id), journey.fixed[index]));
   const verified = journey.fixed.length === 2 && journey.fixed.every(result => result === "P");
@@ -452,7 +465,8 @@ function renderAnswer(journey) {
   renderReveal(value);
   if (!journey.answerFocused) {
     journey.answerFocused = true;
-    el("verdict").focus();
+    el("verdict").focus({preventScroll: true});
+    el("workbench").scrollIntoView();
   }
 }
 
@@ -591,6 +605,12 @@ function recordedFinal() {
   journey.verdict = journey.proof.verdict;
   journey.active = null;
   if (journey.finishedRecording) {
+    // An untimed recording still has real results, so show them without a timeline.
+    for (const row of journey.proof.measurements || []) {
+      if (row.reply_position === 6) journey.lanes.set(row.position + ":today", row);
+      if (row.reply_position === row.position) journey.lanes.set(row.position + ":own", row);
+    }
+    journey.message = journey.proof.message || "This case is finished.";
     journey.cells = journey.proof.cells || [];
     journey.fixed = journey.proof.fixed_cells || [];
     journey.opened = journey.proof.opened || 0;

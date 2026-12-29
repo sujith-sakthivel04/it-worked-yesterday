@@ -104,7 +104,7 @@
           </table>
         </div>
       </div>
-      <div class="workbench">
+      <div id="workbench" class="workbench">
         <div class="comparison">
           <h2>What happens when we swap the replies?</h2>
           <table class="grid"><caption class="sr-only">Old and new reply comparison</caption>
@@ -115,12 +115,12 @@
               <tr id="fixed-row"><th scope="row">Today + fix <span id="fixed-label">waiting</span></th><td id="e"></td><td id="f"></td></tr>
             </tbody>
           </table>
+          <header id="short-answer" hidden><h1 id="verdict" tabindex="-1"></h1><p id="verdict-detail"></p></header>
         </div>
-        <aside class="notebook"><h2>Notebook</h2><ol id="notes"></ol></aside>
+        <aside id="notebook" class="notebook"><h2>Notebook</h2><ol id="notes"></ol></aside>
       </div>
     </section>
     <section id="answer" hidden>
-      <header><h1 id="verdict" tabindex="-1"></h1><p id="verdict-detail"></p></header>
       <div id="repair" hidden>
         <p id="repair-text"></p>
         <details><summary>Show the change</summary><pre id="change" tabindex="0"></pre></details>
