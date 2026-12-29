@@ -122,6 +122,7 @@ class Investigator:
         if result == "F":
             self.phase("SCANNING", "I am walking back through both reply lanes.")
         decision = investigate(len(checkpoints), self.read, [record.sha256 if record else None for record in recordings])
+        failure_began = [index + 1 for index in decision.get("failure_began") or ()]
         self.phase("COMPARING", "I have compared the measured results.")
         name = decision["verdict"]
         classification = round(monotonic() - start, 3)
@@ -147,6 +148,7 @@ class Investigator:
         elif name == "cannot_reproduce":
             details["missing_evidence"] = "No repeatable failure was observed."
         return {"verdict": name, "message": message, "verdict_seconds": classification, "cells": cells,
+                "failure_began": failure_began,
                 "attempts": self.attempts, "measurements": self.measurements, "opened": self.opened,
                 "reply_hashes": [entry.sha256 if entry else None for entry in recordings], **details}
 

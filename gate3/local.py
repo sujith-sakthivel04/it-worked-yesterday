@@ -51,22 +51,30 @@ def invoke(python, root, verb, value, timeout=100):
 def prepare(root, python):
     snapshots = {}
     for day in ("tuesday", "monday"):
-        work = root / "preparing"
-        work.mkdir()
+        currencies = ("INR",) * 6 if day == "monday" else ("INR",) * 2 + ("inr",) * 4
+        snapshots.update(prepare_history(root, python, day, DAYS[day], PINS[day], currencies))
+    return snapshots
+
+
+def prepare_history(root, python, day, checkpoints, pins, currencies):
+    snapshots = {}
+    work = root / "preparing"
+    work.mkdir()
+    try:
         for name in PROBE_FILES:
             dest = work / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / name, dest)
-        if invoke(python[PINS[day][0]], work, "initial_clean", None) is not True:
+        if invoke(python[pins[0]], work, "initial_clean", None) is not True:
             raise RuntimeError("The original patient files were not restored cleanly.")
-        for index, (checkpoint, pin) in enumerate(zip(DAYS[day], PINS[day], strict=True)):
-            result = invoke(python[pin], work, "checkpoint", {"index": index, "lower": day == "tuesday" and index == 2})
-            expected = "inr" if day == "tuesday" and index >= 2 else "INR"
-            if result["library"] != pin or result["settings"]["currency"] != expected:
+        for index, (checkpoint, pin, currency) in enumerate(zip(checkpoints, pins, currencies, strict=True)):
+            result = invoke(python[pin], work, "checkpoint", {"index": index, "currency": currency})
+            if result["library"] != pin or result["settings"]["currency"] != currency:
                 raise RuntimeError("A local checkpoint did not match its prepared configuration.")
             saved = root / checkpoint
             shutil.copytree(work, saved)
             snapshots[day, index + 1] = (saved, python[pin])
+    finally:
         shutil.rmtree(work)
     return snapshots
 

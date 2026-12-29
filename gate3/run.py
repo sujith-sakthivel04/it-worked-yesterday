@@ -17,7 +17,7 @@ from gate2.fixtures import digest, encode
 from gate2.lab import CONTROLLER, PATIENT, PYTHON, ROOT, entry, verify_isolated
 from gate2.run import BOOTSTRAP, CONTROLLER_FILES, EVIDENCE as GATE2_EVIDENCE, PATIENT_FILES, REPO, Host, child_policy, write_metadata
 from gate2.spend import estimate
-from gate2.transfer import prepare_private, save_child
+from gate2.transfer import make_directories, prepare_private, save_child
 from gate3.queue import CASE_ESTIMATE, CLEANUP_ALLOWANCE, GATE_CAP, IDLE_ALLOWANCE, SETUP_ALLOWANCE
 from gate3.recorded import encoded_record, from_gate2
 from gate3.scenario import DAYS, PINS
@@ -141,6 +141,29 @@ class Deployment(Host):
         if isinstance(payload, dict) and "error" in payload:
             raise RemoteError(payload["error"])
         return payload
+
+    def ask_ai(self):
+        from eval.ai import changes
+        from eval.cases import load
+
+        self.owned()
+        cases = load()
+        make_directories(self.api, CONTROLLER, [f"{ROOT}/eval"])
+        for name in ("__init__.py", "cases.py", "ai.py"):
+            path = f"eval/{name}"
+            self.upload(CONTROLLER, path, (REPO / path).read_bytes())
+        answers = []
+        for case in cases:
+            try:
+                raw = self.api.exec(CONTROLLER, entry("eval.ai", encode(changes(case)).decode(), python=PYTHON), timeout=115)
+                result = json.loads(raw)
+            except (GateError, ValueError):
+                result = {"error": "The difference-only request did not complete."}
+            answers.append({"id": case["id"], "expected": case["expected"], **result})
+        counts = {"right": sum(item.get("verdict") == item["expected"] for item in answers),
+                  "wrong": sum("verdict" in item and item["verdict"] != item["expected"] for item in answers),
+                  "unable": sum("verdict" not in item for item in answers)}
+        print(encode({"counts": counts, "cases": answers}).decode())
 
     def setup(self, folder, ttl_hours):
         if self.meta and not self.meta.get("finished"):
@@ -364,7 +387,7 @@ class Deployment(Host):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("setup", "open", "close", "status", "export", "teardown"))
+    parser.add_argument("command", choices=("setup", "open", "close", "status", "export", "teardown", "ask-ai"))
     parser.add_argument("--box-folder", default="0")
     parser.add_argument("--ttl-hours", type=int, default=6)
     parser.add_argument("--case-id")
@@ -391,6 +414,8 @@ def main():
                 sprite = operation.owned()
                 print(encode({"status": sprite.get("status"), "access": sprite.get("url_settings", {}).get("auth"),
                               "token_expires": operation.meta["token_expires"]}).decode())
+            elif args.command == "ask-ai":
+                operation.ask_ai()
             else:
                 operation.export_case(args.case_id)
     except (Exception, KeyboardInterrupt) as exc:

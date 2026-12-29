@@ -24,10 +24,10 @@ def batch(payload):
     return {"before": before, "after": trial.fingerprint(), "runs": observed, **metadata()}
 
 
-def checkpoint(index, lower):
-    if lower:
+def checkpoint(index, lower=False, *, currency=None):
+    if lower or currency is not None:
         settings = metadata()["settings"]
-        settings["currency"] = "inr"
+        settings["currency"] = "inr" if lower else currency
         SETTINGS_FILE.write_bytes(encode(settings))
     return {**trial.checkpoint(index), **metadata()}
 
