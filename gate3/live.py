@@ -1,7 +1,7 @@
 """Sprites-only service and detached worker entry points."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -10,13 +10,11 @@ import subprocess
 import sys
 from time import time
 
-import uvicorn
-
 from gate1.sprites import Sprites
 from gate2.case import Store
 from gate2.controller import WorkerBusy, atomic_json, keep_awake, single_worker, token_at
 from gate2.fixtures import encode, reply
-from gate2.lab import Lab, Probe, ROOT, TOKEN_PATH
+from gate2.lab import Lab, PROBE_PREFIX, Probe, ROOT, TOKEN_PATH
 from gate2.services import Box, Groq
 from gate3.queue import CASE_SECONDS, Queue
 from gate3.recorded import chunk, encoded_record
@@ -31,11 +29,23 @@ class TrialProbe(Probe):
     module = "gate3.trial"
 
 
+class ProbeStore(Store):
+    def prefix(self, case_id):
+        with closing(self.connection()) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS case_names (
+                namespace INTEGER PRIMARY KEY, case_id TEXT UNIQUE NOT NULL)""")
+            db.execute("INSERT OR IGNORE INTO case_names(case_id) VALUES (?)", (case_id,))
+            namespace = db.execute("SELECT namespace FROM case_names WHERE case_id=?", (case_id,)).fetchone()[0]
+        return f"{PROBE_PREFIX}{case_id[:12]}-{namespace:x}-"
+
+
 class DayLab(Lab):
     def __init__(self, token, root, owner, case_id, day, deadline):
         api = Sprites(token)
         api.deadline = deadline + 25
-        super().__init__(api, Store(root / "probes.sqlite"), case_id, owner, deadline)
+        store = ProbeStore(root / "probes.sqlite")
+        super().__init__(api, store, case_id, owner, deadline)
+        self.prefix = store.prefix(case_id)
         self.checkpoints = DAYS[day]
 
     @contextmanager
@@ -75,7 +85,9 @@ def launch(queue, root, *, claim=single_worker, spawn=subprocess.Popen):
 
 def application(root):
     runtime, ready = open_runtime(root)
+    origin = json.loads((root / "gate3-day.json").read_bytes())["public_origin"]
     return create_app(runtime.queue, runtime.model, Supervisor(lambda: launch(runtime.queue, root)), ready=ready,
+                      public_origin=origin,
                       secret=runtime.secret, recorded=lambda: load_recorded(root / "gate3-recorded.json"))
 
 
@@ -95,12 +107,16 @@ def export(root, case_id, offset):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("serve", "worker", "baseline", "export"))
+    parser.add_argument("action", choices=("preflight", "seal", "worker", "baseline", "export"))
     parser.add_argument("args", nargs="*")
     opts = parser.parse_args()
     try:
-        if opts.action == "serve":
-            uvicorn.run(application(HOME), host="0.0.0.0", port=8080, access_log=False)
+        if opts.action == "preflight":
+            application(HOME)
+            print("true")
+        elif opts.action == "seal":
+            config = json.loads((HOME / "gate3-day.json").read_bytes())
+            print(Queue(HOME / "gate3.sqlite", budget=config["case_budget"]).seal_admissions())
         elif opts.action == "worker":
             fd, = opts.args
             with os.fdopen(int(fd), "a"):

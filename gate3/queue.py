@@ -22,6 +22,8 @@ CASE_BUDGET = GATE_CAP - SETUP_ALLOWANCE - IDLE_ALLOWANCE - CLEANUP_ALLOWANCE
 DAILY_LIMIT = CASE_BUDGET // CASE_ESTIMATE
 MAX_WAITING = 5
 CONFIRM_SECONDS = 120
+AI_DAILY_LIMIT = 40
+CLEANUP_LIMIT = 5
 
 
 class QueueError(ValueError):
@@ -32,10 +34,11 @@ class QueueError(ValueError):
 
 class Queue:
     def __init__(self, path, *, clock=time, daily=DAILY_LIMIT, cost=CASE_ESTIMATE, budget=CASE_BUDGET,
-                 total_budget=None):
+                 total_budget=None, ai_daily=AI_DAILY_LIMIT):
         self.path, self.clock = path, clock
         self.daily, self.cost, self.budget = daily, cost, budget
         self.total_budget = budget if total_budget is None else total_budget
+        self.ai_daily = ai_daily
         with self.transaction() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY, visitor TEXT NOT NULL, cancel_hash TEXT NOT NULL,
@@ -46,6 +49,11 @@ class Queue:
             db.execute("""CREATE TABLE IF NOT EXISTS events (
                 case_id TEXT NOT NULL, seq INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (case_id, seq))""")
             db.execute("CREATE TABLE IF NOT EXISTS budget (day TEXT PRIMARY KEY, cases INTEGER NOT NULL, estimate INTEGER NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS ai_choices (day TEXT PRIMARY KEY, requests INTEGER NOT NULL)")
+            db.execute("""CREATE TABLE IF NOT EXISTS worker_health (
+                id INTEGER PRIMARY KEY CHECK(id=1), failures INTEGER NOT NULL, retry_at REAL NOT NULL)""")
+            db.execute("INSERT OR IGNORE INTO worker_health VALUES (1,0,0)")
+            db.execute("CREATE TABLE IF NOT EXISTS admissions_seal (id INTEGER PRIMARY KEY CHECK(id=1))")
 
     @contextmanager
     def transaction(self, *, write=True):
@@ -67,12 +75,54 @@ class Queue:
             self.close(db, row["id"], "CANCELLED", {"message": "The case expired before the test was confirmed."})
 
     def remaining(self, db, now):
-        day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
+        day = self.utc_day(now)
         row = db.execute("SELECT cases,estimate FROM budget WHERE day=?", (day,)).fetchone()
         cases, estimated = tuple(row) if row else (0, 0)
         total = db.execute("SELECT coalesce(sum(estimate),0) FROM budget").fetchone()[0]
         return day, max(0, min(self.daily - cases, (self.budget - estimated) // self.cost,
                                (self.total_budget - total) // self.cost))
+
+    @staticmethod
+    def utc_day(at):
+        return datetime.fromtimestamp(at, timezone.utc).date().isoformat()
+
+    @staticmethod
+    def worker_status(db):
+        return db.execute("SELECT failures,retry_at FROM worker_health WHERE id=1").fetchone()
+
+    def ready(self):
+        with self.transaction(write=False) as db:
+            return self.admitting(db)
+
+    def admitting(self, db):
+        return (self.worker_status(db)["failures"] < CLEANUP_LIMIT
+                and db.execute("SELECT 1 FROM admissions_seal").fetchone() is None)
+
+    def seal_admissions(self):
+        with self.transaction() as db:
+            db.execute("INSERT OR IGNORE INTO admissions_seal VALUES (1)")
+            return db.execute("SELECT coalesce(sum(estimate),0) FROM budget").fetchone()[0]
+
+    def cleanup_failed(self, case_id):
+        with self.transaction() as db:
+            failures = self.worker_status(db)["failures"] + 1
+            retry_at = self.clock() + min(60, 5 * 2 ** min(failures - 1, CLEANUP_LIMIT))
+            db.execute("UPDATE worker_health SET failures=?,retry_at=? WHERE id=1", (failures, retry_at))
+            if failures >= CLEANUP_LIMIT:
+                self.close(db, case_id, "FAILED", {"message": "I could not close the computer. The worker has stopped taking cases."})
+                waiting = db.execute("SELECT id FROM jobs WHERE closed IS NULL AND started IS NULL").fetchall()
+                for row in waiting:
+                    self.close(db, row["id"], "FAILED", {"message": "The worker is unavailable. Watch a recorded case."})
+            else:
+                self.event(db, case_id, "notice", message="I could not close the computer yet. I will try again.")
+
+    def cleanup_succeeded(self):
+        with self.transaction() as db:
+            db.execute("UPDATE worker_health SET failures=0,retry_at=0 WHERE id=1 AND failures<?", (CLEANUP_LIMIT,))
+
+    def can_claim(self, db, now):
+        status = self.worker_status(db)
+        return status["failures"] < CLEANUP_LIMIT and status["retry_at"] <= now
 
     def create(self, visitor, day, choice, raw, complaint):
         now = self.clock()
@@ -80,6 +130,8 @@ class Queue:
         selection, code = lock_choice(day, choice, raw)
         with self.transaction() as db:
             self.expiry(db, now)
+            if not self.admitting(db):
+                raise QueueError(503, "The case worker is unavailable. You can watch a recorded case.")
             if db.execute("SELECT 1 FROM jobs WHERE visitor=? AND closed IS NULL", (visitor,)).fetchone():
                 raise QueueError(409, "You already have an active case.")
             active = db.execute("SELECT count(*) FROM jobs WHERE closed IS NULL").fetchone()[0]
@@ -88,6 +140,11 @@ class Queue:
             date, available = self.remaining(db, now)
             if not available:
                 raise QueueError(429, "Today's case budget is used up. You can watch a recorded case.")
+            choices = db.execute("SELECT requests FROM ai_choices WHERE day=?", (date,)).fetchone()
+            if choices and choices["requests"] >= self.ai_daily:
+                raise QueueError(429, "Today's limit for choosing tests is used up. You can watch a recorded case.")
+            db.execute("""INSERT INTO ai_choices VALUES(?,1) ON CONFLICT(day)
+                       DO UPDATE SET requests=requests+1""", (date,))
             db.execute("""INSERT INTO budget VALUES(?,1,?) ON CONFLICT(day)
                        DO UPDATE SET cases=cases+1, estimate=estimate+excluded.estimate""", (date, self.cost))
             db.execute("""INSERT INTO jobs(id,visitor,cancel_hash,selection,lock_code,complaint,created,state)
@@ -144,6 +201,8 @@ class Queue:
         with self.transaction() as db:
             now = self.clock()
             self.expiry(db, now)
+            if not self.can_claim(db, now):
+                return None, False
             row = db.execute("SELECT * FROM jobs WHERE started IS NOT NULL AND closed IS NULL").fetchone()
             if row:
                 return dict(row), True
@@ -155,7 +214,10 @@ class Queue:
 
     def pending(self):
         with self.transaction() as db:
-            self.expiry(db, self.clock())
+            now = self.clock()
+            self.expiry(db, now)
+            if not self.can_claim(db, now):
+                return False
             return db.execute("SELECT 1 FROM jobs WHERE closed IS NULL AND (state='QUEUED' OR started IS NOT NULL)").fetchone() is not None
 
     def cancelled(self, case_id):
@@ -175,6 +237,9 @@ class Queue:
             return
         if row["started"] is not None:
             result["seconds"] = round(self.clock() - row["started"], 3)
+        else:
+            db.execute("""UPDATE budget SET cases=max(0,cases-1),estimate=max(0,estimate-?) WHERE day=?""",
+                       (self.cost, self.utc_day(row["created"])))
         db.execute("UPDATE jobs SET closed=?,state=?,result=? WHERE id=?",
                    (self.clock(), state, encode(result).decode(), case_id))
         self.event(db, case_id, "state", state=state, message=result["message"])

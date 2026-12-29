@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import re
 from secrets import token_hex
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -39,12 +38,16 @@ def reject_duplicates(pairs):
     return data
 
 
-async def body(request, required, optional=()):
+async def body(request, required, optional=(), *, local=False, public_origin=None):
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
         raise QueueError(415, "Send a JSON object.")
     origin = request.headers.get("origin")
-    if origin and (urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower()
-                   or urlsplit(origin).scheme not in ("http", "https")):
+    if local:
+        allowed = not origin or origin in {scheme + "://" + request.headers.get("host", "").lower()
+                                           for scheme in ("http", "https")}
+    else:
+        allowed = bool(public_origin) and origin == public_origin
+    if not allowed:
         raise QueueError(403, "Use the form on this site.")
     content = bytearray()
     async for chunk in request.stream():
@@ -71,7 +74,11 @@ def visitor(request):
     return value if ID.fullmatch(value) else None
 
 
-def create_app(queue, model, supervisor, *, local=False, ready=lambda: True, recorded=lambda: None, secret=""):
+def create_app(queue, model, supervisor, *, local=False, public_origin=None, ready=lambda: True,
+               recorded=lambda: None, secret=""):
+    async def read_body(request, required, optional=()):
+        return await body(request, required, optional, local=local, public_origin=public_origin)
+
     @asynccontextmanager
     async def lifespan(_app):
         supervisor.start()
@@ -113,7 +120,7 @@ def create_app(queue, model, supervisor, *, local=False, ready=lambda: True, rec
 
     @app.get("/api/health")
     def health():
-        return {"ready": bool(ready()), **queue.health(), **({"mode": "LOCAL TEST"} if local else {})}
+        return {"ready": bool(ready() and queue.ready()), **queue.health(), **({"mode": "LOCAL TEST"} if local else {})}
 
     @app.get("/api/days")
     def days():
@@ -123,7 +130,7 @@ def create_app(queue, model, supervisor, *, local=False, ready=lambda: True, rec
     async def create(request: Request):
         from starlette.concurrency import run_in_threadpool
 
-        value = await body(request, ("day", "choice", "complaint"), ("typed",))
+        value = await read_body(request, ("day", "choice", "complaint"), ("typed",))
         day, choice, complaint, raw = value["day"], value["choice"], value["complaint"], value.get("typed")
         if type(day) is not str or day not in DAYS or type(choice) is not str or choice not in CHOICES:
             raise QueueError(422, "Choose one of the displayed days and replies.")
@@ -139,7 +146,7 @@ def create_app(queue, model, supervisor, *, local=False, ready=lambda: True, rec
                 raise QueueError(422, str(exc)) from None
         elif raw is not None:
             raise QueueError(422, "Provide a typed value only for the typed reply.")
-        if not ready():
+        if not ready() or not queue.ready():
             raise QueueError(503, "The case worker is unavailable. You can watch a recorded case.")
         visitor_id = visitor(request) or token_hex(20)
         case_id, cancel_secret = queue.create(visitor_id, day, choice, raw, complaint.strip())
@@ -157,7 +164,7 @@ def create_app(queue, model, supervisor, *, local=False, ready=lambda: True, rec
 
     @app.post("/api/cases/{case_id}/confirm")
     async def confirm(case_id: str, request: Request):
-        value = await body(request, ("test",))
+        value = await read_body(request, ("test",))
         if value["test"] != "settle_total":
             raise QueueError(422, "Confirm the settle-up test.")
         return queue.confirm(case_identifier(case_id), visitor(request))
@@ -171,7 +178,7 @@ def create_app(queue, model, supervisor, *, local=False, ready=lambda: True, rec
 
     @app.post("/api/cases/{case_id}/cancel")
     async def cancel(case_id: str, request: Request):
-        value = await body(request, ("secret",))
+        value = await read_body(request, ("secret",))
         if type(value["secret"]) is not str or not CANCEL_SECRET.fullmatch(value["secret"]):
             raise QueueError(403, "This cancellation secret does not match the case.")
         return queue.cancel(case_identifier(case_id), value["secret"])

@@ -58,15 +58,16 @@ class Investigator:
         if key not in self.cache:
             self.collect(position, index)
         row = self.cache[key]
-        if (position, index) not in self.shown:
-            self.send_measurement(position, index, row)
+        self.send_measurement(position, index, row)
         return row["result"]
 
     def send_measurement(self, position, index, row):
-        self.shown.add((position, index))
         lanes = (["own", "today"] if index == position == self.today else
                  ["own"] if index == position else ["today"] if index == self.today else [])
         for lane in lanes:
+            if (position, lane) in self.shown:
+                continue
+            self.shown.add((position, lane))
             self.emit("measurement", position=position + 1, lane=lane, result=row["result"],
                       seconds=row["seconds"], signature=row["signature"])
 

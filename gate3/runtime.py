@@ -23,13 +23,15 @@ class Supervisor:
         self.thread.start()
 
     def poll(self):
+        delay = .5
         while not self.done.is_set():
             try:
                 self.launch()
             except Exception:
-                # An unfinished durable job is recovered on the next tick.
-                pass
-            self.done.wait(.5)
+                delay = min(60, delay * 2)
+            else:
+                delay = .5
+            self.done.wait(delay)
 
     def stop(self):
         self.done.set()
@@ -67,10 +69,8 @@ class Runtime:
         state = "FAILED"
         output = {"message": "The worker stopped before it could verify the case."}
         box = None
-        cleanup_ok = False
         try:
             self.hold("--for", "10m")
-            lab.cleanup()
             check()
             if recovery:
                 output["message"] = "The worker restarted. I closed its computer, but could not finish the interrupted case."
@@ -95,9 +95,17 @@ class Runtime:
         finally:
             try:
                 lab.cleanup()
+            except Exception:
+                self.queue.cleanup_failed(case_id)
+                cleanup_ok = False
+            else:
+                self.queue.cleanup_succeeded()
                 cleanup_ok = True
             finally:
-                self.hold("--release")
+                try:
+                    self.hold("--release")
+                except Exception:
+                    pass
         if cleanup_ok:
             if self.queue.cancelled(case_id):
                 state, output = "CANCELLED", {"message": "I cancelled the case and closed its computer."}

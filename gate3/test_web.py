@@ -109,6 +109,8 @@ def test_browser_api_hides_choice_until_terminal_and_publishes_real_event_shapes
     kinds = {row["type"] for row in events}
     assert {"grid", "measurement", "fix_attempt", "proof_check", "computers", "fixed_grid"} <= kinds
     assert any(row["type"] == "measurement" and row["signature"] == "reference:string_type" for row in events)
+    lanes = [(row["position"], row["lane"]) for row in events if row["type"] == "measurement"]
+    assert len(lanes) == len(set(lanes)) and (2, "own") in lanes
     assert client.get("/api/recorded").status_code == 404 and TOKEN not in capsys.readouterr().out
 
 
@@ -140,11 +142,89 @@ def test_expiry_and_budget_survive_restart_and_the_day_boundary(tmp_path):
     again = Queue(tmp_path / "queue.sqlite", daily=3, budget=10, cost=10, clock=clock)
     assert again.public(case_id, 0)["state"] == "CANCELLED"
     assert again.confirm(case_id, "first")["state"] == "CANCELLED"
-    assert again.health()["cases_left_today"] == 0
+    assert again.health()["cases_left_today"] == 1
+    enqueue(again, "started")
+    assert again.claim()[0]["started"] is not None
     now[0] += 86_400
     assert again.health()["cases_left_today"] == 0
     with pytest.raises(QueueError, match="budget"):
         again.create("second", "monday", "number", None, COMPLAINT)
+
+
+@pytest.mark.parametrize("action", ("cancel", "cancel_queued", "unmatched", "unavailable", "expired"))
+def test_unstarted_jobs_refund_but_still_count_toward_ai_limit(tmp_path, action):
+    clock = [1.]
+    queue = Queue(tmp_path / "queue.sqlite", clock=lambda: clock[0], ai_daily=1)
+    first, secret = queue.create("first", "monday", "number", None, COMPLAINT)
+    if action.startswith("cancel"):
+        if action == "cancel_queued":
+            queue.choose(first, True)
+            queue.confirm(first, "first")
+        queue.cancel(first, secret)
+    elif action == "expired":
+        clock[0] += 121
+    else:
+        queue.choose(first, False, "The model was unavailable." if action == "unavailable" else None)
+    assert queue.health()["cases_left_today"] == 4
+    with pytest.raises(QueueError, match="limit for choosing tests"):
+        queue.create("second", "monday", "number", None, COMPLAINT)
+    clock[0] += 86400
+    queue.create("second", "monday", "number", None, COMPLAINT)
+
+
+def test_default_ai_limit_is_forty_and_persists(tmp_path):
+    path = tmp_path / "queue.sqlite"
+    queue = Queue(path)
+    for _ in range(40):
+        job, _ = queue.create("fixture", "monday", "number", None, COMPLAINT)
+        queue.choose(job, False)
+    with pytest.raises(QueueError, match="limit for choosing tests"):
+        Queue(path).create("fixture", "monday", "number", None, COMPLAINT)
+
+
+def test_five_cleanup_failures_back_off_and_stop_admissions(tmp_path, monkeypatch):
+    clock = [1.]
+    path = tmp_path / "queue.sqlite"
+    queue = Queue(path, clock=lambda: clock[0])
+    case_id, _ = enqueue(queue)
+    waiting, _ = enqueue(queue, "waiting")
+    runtime, lab, holds, _ = worker(tmp_path, queue)
+
+    def fail_cleanup():
+        raise OSError("test cleanup failure")
+
+    monkeypatch.setattr(lab, "cleanup", fail_cleanup)
+    for attempt, delay in enumerate((5, 10, 20, 40, 60), 1):
+        assert runtime.work()
+        if attempt < 5:
+            restart = Queue(path, clock=lambda: clock[0])
+            assert not restart.pending() and not runtime.work()
+            clock[0] += delay - 1
+            assert not restart.pending()
+            clock[0] += 1
+            assert restart.pending()
+    assert len(holds) == 10
+    assert not queue.pending() and queue.public(case_id, 0)["state"] == "FAILED"
+    assert queue.public(waiting, 0)["state"] == "FAILED"
+    client = site(queue)
+    assert not client.get("/api/health").json()["ready"]
+    assert client.post("/api/cases", json=INPUT).status_code == 503
+
+
+def test_live_origin_uses_configured_public_address_not_proxy_host(tmp_path):
+    origin = "https://safe-123.sprites.app"
+    queue = Queue(tmp_path / "queue.sqlite")
+    client = TestClient(create_app(queue, LocalModel(), Idle(), public_origin=origin), base_url=origin)
+    for wrong in ("https://internal-proxy", origin + ".example", "null", None):
+        headers = {"host": "internal-proxy"}
+        if wrong is not None:
+            headers["origin"] = wrong
+        assert client.post("/api/cases", json=INPUT, headers=headers).status_code == 403
+    headers = {"host": "internal-proxy", "origin": origin}
+    created = client.post("/api/cases", json=INPUT, headers=headers)
+    assert created.status_code == 201
+    path = "/api/cases/" + created.json()["id"]
+    assert client.post(path + "/confirm", json={"test": "settle_total"}, headers=headers).status_code == 200
 
 
 @pytest.mark.parametrize("state", ["LISTENING", "CONFIRMING", "QUEUED", "FREEZING", "REPRODUCING",

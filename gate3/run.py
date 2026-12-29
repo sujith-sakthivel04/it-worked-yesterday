@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from contextlib import closing
 import json
 import os
 import re
@@ -14,19 +15,21 @@ from gate2.case import qualified
 from gate2.fixtures import digest, encode
 from gate2.lab import CONTROLLER, PATIENT, PYTHON, ROOT, entry, verify_isolated
 from gate2.run import BOOTSTRAP, CONTROLLER_FILES, EVIDENCE as GATE2_EVIDENCE, PATIENT_FILES, REPO, Host, child_policy, write_metadata
+from gate2.spend import estimate
 from gate2.transfer import prepare_private, save_child
-from gate3.queue import CASE_BUDGET, DAILY_LIMIT
+from gate3.queue import CASE_ESTIMATE, CLEANUP_ALLOWANCE, GATE_CAP, IDLE_ALLOWANCE, SETUP_ALLOWANCE
 from gate3.recorded import encoded_record, from_gate2
 from gate3.scenario import DAYS, PINS
+from gate3.startup import ERRORS, LOG, PREFIX
 
 EVIDENCE = REPO / ".gate3-evidence"
 GATE2_CASES = ("3f3f0614244c", "a17728df95ff", "50a663657461")
 SETUP_SECONDS = 600
 STATUS = {"cold", "stopped", "suspended", "warm_stopped"}
 PATIENT_SOURCE = (*PATIENT_FILES, "gate3/__init__.py", "gate3/trial.py")
-SERVICE_SOURCE = (*CONTROLLER_FILES, "gate2/trial.py", *("gate3/" + file for file in (
+SERVICE_SOURCE = (*CONTROLLER_FILES, "gate2/trial.py", "gate2/spend.py", "gate1/budget.py", *("gate3/" + file for file in (
     "__init__.py", "investigate.py", "live.py", "queue.py", "recorded.py", "runtime.py", "scenario.py", "trial.py",
-    "web.py", "test.html", "test.css", "test.js")))
+    "startup.py", "web.py", "test.html", "test.css", "test.js")))
 HEALTH = ("import json,urllib.request; print(json.load(urllib.request.urlopen("
           "'http://127.0.0.1:8080/api/health',timeout=3))['ready'])")
 
@@ -49,6 +52,25 @@ def fetch_chunks(fetch, *, check_hash):
                 raise GateError("Case export hash did not match.")
             return blob
     raise GateError("Case export exceeded the evidence limit.")
+
+
+def sprite_origin(url):
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or not re.fullmatch(r"[a-z0-9.-]+\.sprites\.app", parsed.netloc)
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise GateError("Fly did not return the expected Sprite HTTPS address.")
+    return f"https://{parsed.netloc}"
+
+
+def startup_entry(text):
+    try:
+        value = json.loads(text)
+        uid, error = value["uid"], value["error"]
+        if (uid is None or type(uid) is int and 0 <= uid <= 2**32 - 1) and (error is None or error in ERRORS):
+            return {"uid": uid, "error": error}
+    except (KeyError, ValueError, TypeError):
+        pass
+    return None
 
 
 class Deployment(Host):
@@ -120,18 +142,22 @@ class Deployment(Host):
         return payload
 
     def setup(self, folder, ttl_hours):
-        if self.meta:
-            raise GateError("This Gate 3 deployment already reserved its $0.30 budget.")
+        if self.meta and not self.meta.get("finished"):
+            raise GateError("Finish the previous teardown before trying another setup.")
         if not folder.isdecimal() or not 1 <= ttl_hours <= 24:
             raise GateError("Supply a Box folder ID and a child lifetime from 1 to 24 hours.")
-        gate2_recording = self.gate2_archive()
+        case_budget = (GATE_CAP - self.ledger.total() - max(SETUP_ALLOWANCE, estimate(SETUP_SECONDS, "setup"))
+                       - IDLE_ALLOWANCE - CLEANUP_ALLOWANCE)
+        if case_budget < CASE_ESTIMATE:
+            raise GateError("Less than one case fits within the remaining $0.30 budget.")
         namespace = uuid4().hex[:12]
         reservation = "gate3-setup-" + namespace
         self.set_deadline(self.ledger.reserve(reservation, "setup", SETUP_SECONDS))
         self.meta = {"namespace": namespace, "owner": "iwy-gate3-" + namespace, "sprites": [],
-                     "setup_reservation": reservation, "folder": folder, "ready": False}
+                     "setup_reservation": reservation, "folder": folder, "ready": False, "case_budget": case_budget}
         self.save()
         try:
+            gate2_recording = self.gate2_archive()
             names, _ = self.api.list()
             if len(names) > 1 or names & {CONTROLLER, PATIENT}:
                 raise GateError("The three-Sprite topology cannot be reserved.")
@@ -154,31 +180,92 @@ class Deployment(Host):
                     raise GateError("The verified historical recording was not returned.")
             with self.step("setup.controller_worker"):
                 policy = {**child_policy(), "description": "It Worked Yesterday Gate 3 controller",
-                          "ttl": ttl_hours * 3600, "max_sprites": DAILY_LIMIT * 14}
+                          "ttl": ttl_hours * 3600, "max_sprites": case_budget // CASE_ESTIMATE * 14}
                 prepare_private(self.api, CONTROLLER)
                 starts = time()
                 save_child(self.api, CONTROLLER, self.meta, self.save, policy)
                 self.meta["token_expires"] = starts + policy["ttl"]
+                self.meta["public_origin"] = sprite_origin(self.owned().get("url", ""))
                 self.upload(CONTROLLER, "gate3-day.json", encode(
                     {"owner": self.meta["owner"], "folder": folder, "baseline": baseline,
-                     "case_budget": CASE_BUDGET, "token_expires": self.meta["token_expires"]}))
+                     "case_budget": case_budget, "public_origin": self.meta["public_origin"],
+                     "token_expires": self.meta["token_expires"]}))
                 if gate2_recording:
                     self.upload(CONTROLLER, "gate3-recorded.json", encoded_record(gate2_recording))
                     write_metadata(self.evidence / "recorded.json", gate2_recording)
+            with self.step("setup.service_preflight"):
+                if self.gate3("preflight") is not True:
+                    raise GateError("The controller could not import the service and read its scoped credential.")
             with self.step("setup.replace_http_service"):
                 self.set_url("sprite")
+                self.meta["service_attempted"] = True
+                self.save()
                 endpoint = self.api.path(CONTROLLER) + "/services/http"
                 self.api.request("PUT", endpoint, {"endpoint": {"port": 8080, "protocol": "http"},
-                    "process": {"argv": [PYTHON, "-B", "-m", "gate3.live", "serve"], "cwd": ROOT},
+                    "process": {"argv": [PYTHON, "-B", "-m", "gate3.startup"], "cwd": ROOT},
                     "desired_state": "running", "restart": "always"})
                 self.wait_ready()
                 self.meta["ready"] = True
                 self.save()
                 self.ledger.settle(reservation)
         except (Exception, KeyboardInterrupt):
+            if self.meta.get("service_attempted") and not self.meta["ready"]:
+                try:
+                    self.save_startup_log()
+                except OSError:
+                    self.log("setup.startup_log_unavailable")
             if self.meta.get("sprites"):
                 self.teardown()
+            else:
+                self.ledger.settle(reservation)
+                self.meta["finished"] = True
+                self.save()
             raise
+
+    def save_startup_log(self):
+        self.api.deadline = monotonic() + 12
+        value = None
+        try:
+            raw = self.api.exec(CONTROLLER, ["cat", f"{ROOT}/{LOG}"], timeout=5)
+            value = startup_entry(raw)
+        except (GateError, OSError):
+            pass
+        if value is None or value["error"] is None:
+            try:
+                path = self.api.path(CONTROLLER) + "/services/http/logs?follow=false"
+                lines = self.api.request("GET", path, timeout=5)
+                for line in reversed(lines if isinstance(lines, list) else []):
+                    data = line.get("data", "")
+                    if isinstance(data, str) and data.startswith(PREFIX):
+                        report = startup_entry(data[len(PREFIX):])
+                        if report:
+                            value = report
+                            break
+            except (GateError, OSError):
+                pass
+        write_metadata(self.evidence / f"http-startup-{self.meta['namespace']}.json",
+                       value or {"uid": None, "error": "startup_error"})
+
+    def settle_deployment(self):
+        if not self.meta.get("service_attempted"):
+            return
+        operation = f"gate3-use-{self.meta['namespace']}"
+        with closing(self.ledger.connection()) as db:
+            if db.execute("SELECT 1 FROM reservations WHERE id=?", (operation,)).fetchone():
+                return
+        if self.meta.get("ready"):
+            budget = self.meta["case_budget"]
+            try:
+                spent = self.gate3("seal")
+                if type(spent) is not int or not 0 <= spent <= budget:
+                    spent = budget
+            except (GateError, OSError, ValueError):
+                spent = budget
+            with closing(self.ledger.connection()) as db, db:
+                now = time()
+                planned = IDLE_ALLOWANCE + spent
+                db.execute("INSERT OR IGNORE INTO reservations VALUES(?,?,?,?,?,?)",
+                           (operation, "deployment", now, now, planned, planned))
 
     def prepare_days(self):
         for day in ("tuesday", "monday"):
@@ -216,16 +303,18 @@ class Deployment(Host):
         return sprite
 
     def set_url(self, auth):
-        self.owned()
+        source = self.owned()
+        if auth == "public":
+            origin = sprite_origin(source.get("url", ""))
+            if self.meta.get("public_origin", origin) != origin:
+                raise GateError("The Sprite URL changed from the origin configured at setup.")
         self.api.request("PUT", self.api.path(CONTROLLER), {"url_settings": {"auth": auth}})
         sprite = self.owned()
         if sprite.get("url_settings", {}).get("auth") != auth:
             raise GateError("The requested URL access could not be verified.")
         url = sprite.get("url", "")
         if auth == "public":
-            parsed = urlsplit(url)
-            if parsed.scheme != "https" or not re.fullmatch(r"[a-z0-9.-]+\.sprites\.app", parsed.netloc):
-                raise GateError("Fly did not return the expected public URL.")
+            return sprite_origin(url)
         return url
 
     def wait_ready(self):
@@ -260,10 +349,13 @@ class Deployment(Host):
                     names, _ = self.api.list()
                     if CONTROLLER in names and self.meta.get("owner") in self.api.get(CONTROLLER).get("labels", []):
                         self.set_url("sprite")
+                        self.settle_deployment()
                         if self.api.get(CONTROLLER).get("status") == "running":
                             self.api.stop(CONTROLLER)
             except GateError:
                 pass  # Always attempt scoped revocation and owned-Sprite cleanup.
+            if self.meta.get("service_attempted") and self.meta.get("ready"):
+                self.settle_deployment()
         return super().teardown()
 
 

@@ -1,7 +1,9 @@
 """Opt-in comparison matrix using real checkpoint copies and pinned libraries."""
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
+from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
@@ -10,6 +12,7 @@ import pytest
 from gate2.fixtures import PROOFS, reply
 from gate3.investigate import Investigator
 from gate3.local import LocalBox, LocalLab, LocalModel, interpreters, prepare
+from gate3.queue import Queue
 from gate3.scenario import freeze
 from gate2.run import REPO
 
@@ -45,19 +48,30 @@ def test_real_comparison_matrix(tmp_path):
         baseline = record(box, "historical", reply("string"))
         started = monotonic()
         records = freeze(box, baseline, case_id, {"day": day, "choice": choice, "typed": raw})
-        events = []
+        queue = Queue(tmp_path / f"{case_id}.sqlite")
+        complaint = "Settle-up worked before, now it crashes."
+        job, _ = queue.create("offline", day, choice, raw, complaint)
+        queue.choose(job, True)
+        queue.confirm(job, "offline")
+        queue.claim()
         lab = LocalLab(tmp_path, snapshots, case_id, day, None)
-        engine = Investigator(lab, LocalModel(), original, lambda kind, **data: events.append((kind, data)), lambda: None)
-        result = engine.run((1, 2, 3, 4, 5, 6), records, "Settle-up worked before, now it crashes.")
+        engine = Investigator(lab, LocalModel(), original, lambda kind, **data: queue.emit(job, kind, **data), lambda: None)
+        result = engine.run((1, 2, 3, 4, 5, 6), records, complaint)
+        state = {"not_sure": "NOT_SURE", "cannot_reproduce": "CANNOT_REPRODUCE"}.get(result["verdict"], "CLOSED")
+        queue.finish(job, state, result)
+        snapshot = queue.public(job, 0, proof=True)
+        events = [(event["type"], event) for event in snapshot["events"]]
         assert not lab.path.exists()
-        return entry, result, events, round(monotonic() - started, 2)
+        return entry, result, events, round(monotonic() - started, 2), snapshot
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         observed = list(pool.map(run, MATRIX))
-    for (day, choice, raw, expected), result, events, elapsed in observed:
+    for (day, choice, raw, expected), result, events, elapsed, _ in observed:
         print(f"{day} {choice} {raw or '-'}: {result['verdict']} · verdict {result['verdict_seconds']:.2f}s · full {elapsed:.2f}s", flush=True)
-    for (day, choice, raw, expected), result, events, _ in observed:
+    for (day, choice, raw, expected), result, events, _, _snapshot in observed:
         assert result["verdict"] == expected, (day, choice, raw, result)
+        lanes = [(event["position"], event["lane"]) for kind, event in events if kind == "measurement"]
+        assert len(lanes) == len(set(lanes))
         if expected in {"your_change", "both_together"}:
             keys = PROOFS if day == "monday" else tuple("library_unchanged" if k == "upgraded_library" else k for k in PROOFS)
             assert result["checks"] == dict.fromkeys(keys, True) and result["fixed_cells"] == ["P", "P"]
@@ -70,3 +84,7 @@ def test_real_comparison_matrix(tmp_path):
         if choice == "not_recorded":
             assert all(row["result"] == "?" for row in result["measurements"])
             assert result["reply_hashes"][-1] is None
+    if destination := os.environ.get("IWY_GATE3_SAVE_EVENTS"):
+        output = Path(destination)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps([snapshot for *_, snapshot in observed], ensure_ascii=True), encoding="utf-8")

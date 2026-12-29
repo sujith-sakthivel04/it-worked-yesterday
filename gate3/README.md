@@ -35,7 +35,9 @@ Fly precreates the default `http` service and rejects deleting it. Setup replace
 
 ## Estimated spend and latency
 
-Gate 3 allows four case reservations at $0.034492 each. Setup, controller idle, and cleanup allowances bring the planned ceiling to $0.298968. SQLite counts daily admissions in UTC and also enforces the deployment-wide case allocation. Unconfirmed requests still reserve budget because test selection can call the model. Cleanup remains available when admissions stop.
+An unused budget allows four case reservations at $0.034492 each. Setup, controller idle, and cleanup allowances bring the initial planned ceiling to $0.298968. A later setup uses what remains in the same spend ledger. SQLite counts reservations in UTC and refunds cases that close before starting. Test selection has a separate limit of 40 requests per UTC day. Failed probe cleanup backs off and stops admissions after five failures. Operator cleanup remains available.
+
+Setup imports and constructs the service under the normal exec user before replacing HTTP. Fly documents the default image user for commands. Its service API does not explicitly guarantee the same effective UID, so startup writes a private UID and error code. Failed startup saves only those fields to the evidence folder before teardown. [Sprite creation](https://docs.fly.io/sprites/api/2026-12-01/sprites/create-a-sprite) · [Service process options](https://docs.fly.io/sprites/api/2026-12-01/services/create-or-replace-a-service)
 
 The estimates below cover the path to the verdict. They include measured Gate 1 platform operation averages, the Gate 2 fresh-process assumption, and a 20% time margin. Repairs and model retries add time. Gate 2's three successful live cases took 101, 114, and 106 seconds end to end.
 
