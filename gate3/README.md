@@ -23,11 +23,12 @@ The current tab keeps its active case and resumes from the saved events after a 
 ## Live PowerShell commands for a later authorized run
 
 ```powershell
-.\.venv-gate2\Scripts\python.exe -m gate3.run setup --ttl-hours 6
+.\.venv-gate2\Scripts\python.exe -m gate3.run setup --ttl-hours 6 --cap-usd 0.30 --cases-per-day 4
 .\.venv-gate2\Scripts\python.exe -m gate3.run status
 .\.venv-gate2\Scripts\python.exe -m gate3.run open
 .\.venv-gate2\Scripts\python.exe -m gate3.run close
 .\.venv-gate2\Scripts\python.exe -m gate3.run export --case-id '<finished live case ID>'
+.\.venv-gate2\Scripts\python.exe -m gate3.run ask-ai
 .\.venv-gate2\Scripts\python.exe -m gate3.run teardown
 ```
 
@@ -37,7 +38,15 @@ Fly precreates the default `http` service and rejects deleting it. Setup replace
 
 ## Estimated spend and latency
 
-An unused budget allows four case reservations at $0.034492 each. Setup, controller idle, and cleanup allowances bring the initial planned ceiling to $0.298968. A later setup uses what remains in the same spend ledger. SQLite counts reservations in UTC and refunds cases that close before starting. Test selection has a separate limit of 40 requests per UTC day. Failed probe cleanup backs off and stops admissions after five failures. Operator cleanup remains available.
+Judging runs 4–7 January. Setup accepts a lifetime of 1–240 hours, a cumulative estimate cap up to $5.00, and 1–40 cases per UTC day. The defaults are six hours, $0.30, and four cases per day. The reservation ledger carries spend estimates across setup attempts. A six-hour deployment with the default cap and no prior spend can reserve three cases at $0.034492 each after reserving $0.066 for setup, $0.087126 for idle time, and $0.015 for cleanup. A four-day deployment uses 96 hours and an idle allowance of $1.394016. Setup refuses to create anything when the remaining cap cannot cover one case.
+
+The idle estimate reserves both persistent 20 GB disks at $0.000027 per GB-hour for every hour, plus 5% of the two-Sprite full awake compute and hot storage rate. Using the project rates, that is $0.001080 + 0.05 × $0.268820 = $0.014521 per hour. Case reservations cover case activity separately. The ledger charges the full idle allowance when settling a deployment, including one ended early. The provider spend limits on the persistent Sprites bound sustained incidental traffic under the allocated allowances. This is a planning estimate, and traffic above the idle assumption can exhaust a Sprite's provider limit sooner.
+
+Before creating the patient, setup checks the requested lifetime using a read-only temporary grant, then revokes it. The final child grant has a 14-probe allowance for each whole case the remaining cap can fit. Status reads and caches queue counters only while the controller is running. When it is asleep, status reports the last saved numbers and the UTC access end without waking it.
+
+SQLite resets the daily limit in UTC, retains the total budget across days, and refunds cases that close before starting. Test selection has a separate limit of 40 requests per UTC day. Failed probe cleanup backs off and stops admissions after five failures. Operator cleanup remains available. A probe denied for credit or plan limits leaves the verdict unverified and offers the recorded case.
+
+`ask-ai` runs the difference-only comparison through the controller connector. It makes one inference attempt per case in `eval/cases.json` and does not create probes. The synthetic offline evaluation is available with `python -m eval.run`.
 
 Setup imports and constructs the service under the normal exec user before replacing HTTP. Fly documents the default image user for commands. Its service API does not explicitly guarantee the same effective UID, so startup writes a private UID and error code. Failed startup saves only those fields to the evidence folder before teardown. [Sprite creation](https://docs.fly.io/sprites/api/2026-12-01/sprites/create-a-sprite) · [Service process options](https://docs.fly.io/sprites/api/2026-12-01/services/create-or-replace-a-service)
 

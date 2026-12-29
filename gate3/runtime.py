@@ -43,6 +43,10 @@ def load_recorded(path):
         return json.loads(path.read_bytes())
 
 
+class ComputerUnavailable(Exception):
+    """The platform declined a temporary computer before evidence was collected."""
+
+
 class Runtime:
     def __init__(self, queue, box_factory, model, lab_factory, baseline, original, *, hold, secret=""):
         self.queue, self.box_factory, self.model, self.lab_factory = queue, box_factory, model, lab_factory
@@ -84,6 +88,10 @@ class Runtime:
                 state = {"not_sure": "NOT_SURE", "cannot_reproduce": "CANNOT_REPRODUCE"}.get(output["verdict"], "CLOSED")
         except Cancelled:
             state, output = "CANCELLED", {"message": "I cancelled the case and closed its computer."}
+        except ComputerUnavailable:
+            state, output = "NOT_SURE", {"verdict": "not_sure", "reason": "computer_unavailable",
+                "message": "The temporary computer could not start under the hosting limits. Watch a recorded case.",
+                "missing_evidence": "I could not run the checks on a temporary computer."}
         except (EvidenceError, ConnectorError):
             state, output = "NOT_SURE", {"message": "I could not verify a recording. I stopped without using it.",
                                          "missing_evidence": "An archived reply or its matching hash is unavailable.",

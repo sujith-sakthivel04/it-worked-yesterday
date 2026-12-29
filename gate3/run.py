@@ -10,15 +10,17 @@ from time import monotonic, sleep, time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from gate1.sprites import DENY_NETWORK, GateError
+from gate1.budget import dollars
+from gate1.sprites import ApiError, DENY_NETWORK, GateError
 from gate2.case import qualified
 from gate2.diagnostics import RemoteError
 from gate2.fixtures import digest, encode
 from gate2.lab import CONTROLLER, PATIENT, PYTHON, ROOT, entry, verify_isolated
 from gate2.run import BOOTSTRAP, CONTROLLER_FILES, EVIDENCE as GATE2_EVIDENCE, PATIENT_FILES, REPO, Host, child_policy, write_metadata
-from gate2.spend import estimate
 from gate2.transfer import make_directories, prepare_private, save_child
-from gate3.queue import CASE_ESTIMATE, CLEANUP_ALLOWANCE, GATE_CAP, IDLE_ALLOWANCE, SETUP_ALLOWANCE
+from gate3.judging import (MAX_CAP, MAX_DAILY_CASES, MAX_TTL, PROBES_PER_CASE, cap_micros,
+                           idle_allowance, persistent_limit_cents, reserve_setup, utc)
+from gate3.queue import CASE_ESTIMATE, DAILY_LIMIT, GATE_CAP, IDLE_ALLOWANCE
 from gate3.recorded import encoded_record, from_gate2
 from gate3.scenario import DAYS, PINS
 from gate3.startup import ERRORS, LOG, PREFIX
@@ -165,20 +167,42 @@ class Deployment(Host):
                   "unable": sum("verdict" not in item for item in answers)}
         print(encode({"counts": counts, "cases": answers}).decode())
 
-    def setup(self, folder, ttl_hours):
+    def check_lifetime(self, ttl_hours):
+        policy = {"description": "Gate 3 lifetime check", "ttl": ttl_hours * 3600,
+                  "name_prefix": "iwy-lab-", "max_sprites": 1, "sprites": {"*": ["read"]}}
+        try:
+            result = self.api.request("POST", "/tokens", policy)
+        except ApiError as exc:
+            raise GateError(f"Fly refused the {ttl_hours}-hour child lifetime before patient creation ({exc.code}).") from None
+        if (not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]
+                or result["id"] == result.get("token")):
+            raise GateError("Fly did not confirm that the requested child lifetime was accepted. The patient was not created.")
+        self.meta["child_id"] = result["id"]
+        self.save()
+        self.revoke()
+
+    def prepare_sprite(self, sprite, files, label):
+        super().prepare_sprite(sprite, files, label)
+        self.api.set_limit(sprite, persistent_limit_cents(label, self.meta["idle_allowance"], self.meta["case_budget"]))
+
+    def setup(self, folder, ttl_hours, *, cap=GATE_CAP, cases_per_day=DAILY_LIMIT):
         if self.meta and not self.meta.get("finished"):
             raise GateError("Finish the previous teardown before trying another setup.")
-        if not folder.isdecimal() or not 1 <= ttl_hours <= 24:
-            raise GateError("Supply a Box folder ID and a child lifetime from 1 to 24 hours.")
-        case_budget = (GATE_CAP - self.ledger.total() - max(SETUP_ALLOWANCE, estimate(SETUP_SECONDS, "setup"))
-                       - IDLE_ALLOWANCE - CLEANUP_ALLOWANCE)
-        if case_budget < CASE_ESTIMATE:
-            raise GateError("Less than one case fits within the remaining $0.30 budget.")
+        if not folder.isdecimal() or not 1 <= ttl_hours <= MAX_TTL:
+            raise GateError("Supply a Box folder ID and a child lifetime from 1 to 240 hours.")
+        if not 0 < cap <= MAX_CAP or not 1 <= cases_per_day <= MAX_DAILY_CASES:
+            raise GateError("Use a cap up to $5.00 and a daily limit from 1 to 40 cases.")
+        idle = idle_allowance(ttl_hours)
         namespace = uuid4().hex[:12]
         reservation = "gate3-setup-" + namespace
-        self.set_deadline(self.ledger.reserve(reservation, "setup", SETUP_SECONDS))
+        deadline, case_budget = reserve_setup(self.ledger, reservation, SETUP_SECONDS, cap, idle)
+        total_cases = case_budget // CASE_ESTIMATE
+        self.set_deadline(deadline)
         self.meta = {"namespace": namespace, "owner": "iwy-gate3-" + namespace, "sprites": [],
-                     "setup_reservation": reservation, "folder": folder, "ready": False, "case_budget": case_budget}
+                     "setup_reservation": reservation, "folder": folder, "ready": False, "case_budget": case_budget,
+                     "cap_micros": cap, "ttl_hours": ttl_hours, "cases_per_day": cases_per_day, "idle_allowance": idle,
+                     "last_usage": {"cases_left_today": min(cases_per_day, total_cases), "cases_left_total": total_cases,
+                                    "estimated_case_spend_micros": 0, "as_of_utc": utc(time())}}
         self.save()
         try:
             gate2_recording = self.gate2_archive()
@@ -195,6 +219,8 @@ class Deployment(Host):
                 baseline = self.gate3("baseline", folder, namespace, timeout=180)
                 if not isinstance(baseline, dict) or set(baseline) != {"id", "sha256"}:
                     raise GateError("The verified historical recording was not returned.")
+            with self.step("setup.verify_child_lifetime"):
+                self.check_lifetime(ttl_hours)
             self.prepare_sprite(PATIENT, PATIENT_SOURCE, "patient")
             with self.step("setup.patient.python_environment"):
                 self.api.exec(PATIENT, ["sh", "-c", BOOTSTRAP, "bootstrap", ROOT], timeout=300)
@@ -206,15 +232,16 @@ class Deployment(Host):
                 self.api.stop(PATIENT)
             with self.step("setup.controller_worker"):
                 policy = {**child_policy(), "description": "It Worked Yesterday Gate 3 controller",
-                          "ttl": ttl_hours * 3600, "max_sprites": case_budget // CASE_ESTIMATE * 14}
+                          "ttl": ttl_hours * 3600, "max_sprites": total_cases * PROBES_PER_CASE}
                 prepare_private(self.api, CONTROLLER)
                 starts = time()
                 save_child(self.api, CONTROLLER, self.meta, self.save, policy)
                 self.meta["token_expires"] = starts + policy["ttl"]
+                self.meta["access_started"] = starts
                 self.meta["public_origin"] = sprite_origin(self.owned().get("url", ""))
                 self.upload(CONTROLLER, "gate3-day.json", encode(
                     {"owner": self.meta["owner"], "folder": folder, "baseline": baseline,
-                     "case_budget": case_budget, "public_origin": self.meta["public_origin"],
+                     "case_budget": case_budget, "cases_per_day": cases_per_day, "public_origin": self.meta["public_origin"],
                      "token_expires": self.meta["token_expires"]}))
                 if gate2_recording:
                     self.upload(CONTROLLER, "gate3-recorded.json", encoded_record(gate2_recording))
@@ -232,8 +259,8 @@ class Deployment(Host):
                     "desired_state": "running", "restart": "always"})
                 self.wait_ready()
                 self.meta["ready"] = True
-                self.save()
                 self.ledger.settle(reservation)
+                self.cache_usage(self.meta["last_usage"])
         except (Exception, KeyboardInterrupt):
             if self.meta.get("service_attempted") and not self.meta["ready"]:
                 try:
@@ -289,9 +316,45 @@ class Deployment(Host):
                 spent = budget
             with closing(self.ledger.connection()) as db, db:
                 now = time()
-                planned = IDLE_ALLOWANCE + spent
+                planned = self.meta.get("idle_allowance", IDLE_ALLOWANCE) + spent
                 db.execute("INSERT OR IGNORE INTO reservations VALUES(?,?,?,?,?,?)",
                            (operation, "deployment", now, now, planned, planned))
+
+    def idle_to_date(self, now):
+        if "access_started" not in self.meta:
+            return self.meta.get("idle_allowance", IDLE_ALLOWANCE)
+        lifetime = self.meta["ttl_hours"] * 3600
+        elapsed = min(lifetime, max(0, now - self.meta["access_started"]))
+        return int(self.meta["idle_allowance"] * elapsed / lifetime)
+
+    def cache_usage(self, counters):
+        now = time()
+        daily, total, spent = (counters.get(key) for key in (
+            "cases_left_today", "cases_left_total", "estimated_case_spend_micros"))
+        budget = self.meta["case_budget"]
+        if (any(type(amount) is not int or amount < 0 for amount in (daily, total, spent))
+                or daily > total or spent + total * CASE_ESTIMATE > budget):
+            raise GateError("The controller did not return a valid spend snapshot.")
+        self.meta["last_usage"] = {"cases_left_today": daily, "cases_left_total": total,
+                                    "estimated_case_spend_micros": spent, "as_of_utc": utc(now),
+                                    "estimated_spend_usd": dollars(self.ledger.total() + self.idle_to_date(now) + spent)}
+        self.save()
+
+    def status(self):
+        sprite = self.owned()
+        running = sprite.get("status") == "running"
+        message = None if running else "The controller is asleep or stopped. Showing the last saved values."
+        if running:
+            try:
+                self.cache_usage(self.gate3("usage"))
+            except (GateError, OSError, TypeError, ValueError, AttributeError):
+                message = "Could not refresh the counters. Showing the last saved values."
+        snapshot = self.meta.get("last_usage", {})
+        return {"status": sprite.get("status"), "access": sprite.get("url_settings", {}).get("auth"),
+                "access_ends_utc": utc(self.meta["token_expires"]), "using_saved_values": message is not None,
+                "cases_left_today": snapshot.get("cases_left_today"), "cases_left_total": snapshot.get("cases_left_total"),
+                "estimated_spend_usd": snapshot.get("estimated_spend_usd", dollars(self.ledger.total())),
+                "as_of_utc": snapshot.get("as_of_utc"), "message": message}
 
     def prepare_days(self):
         for day in ("tuesday", "monday"):
@@ -390,6 +453,8 @@ def main():
     parser.add_argument("command", choices=("setup", "open", "close", "status", "export", "teardown", "ask-ai"))
     parser.add_argument("--box-folder", default="0")
     parser.add_argument("--ttl-hours", type=int, default=6)
+    parser.add_argument("--cap-usd", type=cap_micros, default=GATE_CAP)
+    parser.add_argument("--cases-per-day", type=int, default=4)
     parser.add_argument("--case-id")
     args = parser.parse_args()
     token = os.environ.get("SPRITES_TOKEN", "").strip()
@@ -399,7 +464,7 @@ def main():
     try:
         operation = Deployment(token)
         if args.command == "setup":
-            operation.setup(args.box_folder, args.ttl_hours)
+            operation.setup(args.box_folder, args.ttl_hours, cap=args.cap_usd, cases_per_day=args.cases_per_day)
         elif args.command == "teardown":
             operation.teardown()
         else:
@@ -411,9 +476,7 @@ def main():
                 operation.set_url("sprite")
                 print("The URL is private.")
             elif args.command == "status":
-                sprite = operation.owned()
-                print(encode({"status": sprite.get("status"), "access": sprite.get("url_settings", {}).get("auth"),
-                              "token_expires": operation.meta["token_expires"]}).decode())
+                print(encode(operation.status()).decode())
             elif args.command == "ask-ai":
                 operation.ask_ai()
             else:

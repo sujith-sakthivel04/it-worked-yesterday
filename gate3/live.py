@@ -11,16 +11,16 @@ import sys
 from time import sleep, time
 
 from gate1.connectors import ConnectorError
-from gate1.sprites import Sprites
+from gate1.sprites import ApiError, Sprites
 from gate2.case import Store
 from gate2.controller import WorkerBusy, atomic_json, keep_awake, single_worker, token_at
 from gate2.diagnostics import error_record
 from gate2.fixtures import encode, reply
 from gate2.lab import Lab, PROBE_PREFIX, Probe, ROOT, TOKEN_PATH
 from gate2.services import Box, Groq
-from gate3.queue import CASE_SECONDS, Queue
+from gate3.queue import CASE_SECONDS, DAILY_LIMIT, Queue
 from gate3.recorded import chunk, encoded_record
-from gate3.runtime import Runtime, Supervisor, load_recorded
+from gate3.runtime import ComputerUnavailable, Runtime, Supervisor, load_recorded
 from gate3.scenario import DAYS, record, retrieve
 from gate3.web import ID, create_app
 
@@ -52,15 +52,28 @@ class DayLab(Lab):
 
     @contextmanager
     def open(self, position):
-        with super().open(self.checkpoints[position - 1]) as probe:
-            yield TrialProbe(self, probe.name)
+        opened = False
+        try:
+            with super().open(self.checkpoints[position - 1]) as probe:
+                opened = True
+                yield TrialProbe(self, probe.name)
+        except ApiError as exc:
+            resource_codes = {"insufficient_credit", "insufficient_credits", "spend_limit_reached",
+                              "plan_limit", "sprite_limit_reached", "too_many_sprites", "quota_exceeded"}
+            if not opened and (exc.status in (402, 429) or exc.code in resource_codes):
+                raise ComputerUnavailable from None
+            raise
+
+
+def configured_queue(root, config):
+    return Queue(root / "gate3.sqlite", budget=config["case_budget"], daily=config.get("cases_per_day", DAILY_LIMIT))
 
 
 def open_runtime(root):
     config = json.loads((root / "gate3-day.json").read_bytes())
     path = root / ".private" / Path(TOKEN_PATH).name
     token = token_at(path)
-    queue = Queue(root / "gate3.sqlite", budget=config["case_budget"])
+    queue = configured_queue(root, config)
     model = Groq()
 
     def lab(case_id, day, deadline):
@@ -126,16 +139,17 @@ def baseline(folder, namespace):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("preflight", "seal", "worker", "baseline", "export"))
+    parser.add_argument("action", choices=("preflight", "seal", "usage", "worker", "baseline", "export"))
     parser.add_argument("args", nargs="*")
     opts = parser.parse_args()
     try:
         if opts.action == "preflight":
             application(HOME)
             print("true")
-        elif opts.action == "seal":
+        elif opts.action in ("seal", "usage"):
             config = json.loads((HOME / "gate3-day.json").read_bytes())
-            print(Queue(HOME / "gate3.sqlite", budget=config["case_budget"]).seal_admissions())
+            queue = configured_queue(HOME, config)
+            print(encode(queue.seal_admissions() if opts.action == "seal" else queue.health()).decode())
         elif opts.action == "worker":
             fd, = opts.args
             with os.fdopen(int(fd), "a"):

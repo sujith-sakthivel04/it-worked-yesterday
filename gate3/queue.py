@@ -255,7 +255,10 @@ class Queue:
             now = self.clock()
             self.expiry(db, now)
             count = db.execute("SELECT count(*) FROM jobs WHERE state='QUEUED'").fetchone()[0]
-            return {"queue_length": count, "cases_left_today": self.remaining(db, now)[1]}
+            spent = db.execute("SELECT coalesce(sum(estimate),0) FROM budget").fetchone()[0]
+            return {"queue_length": count, "cases_left_today": self.remaining(db, now)[1],
+                    "cases_left_total": max(0, (self.total_budget - spent) // self.cost),
+                    "estimated_case_spend_micros": spent}
 
     def public(self, case_id, since, *, proof=False):
         with self.transaction() as db:

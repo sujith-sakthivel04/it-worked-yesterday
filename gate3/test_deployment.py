@@ -125,7 +125,8 @@ def test_retry_after_teardown_preserves_spend_and_refuses_before_creation(tmp_pa
 def test_live_deployment_settlement_is_idempotent_and_reserves_only_spend(tmp_path, monkeypatch):
     deployment = run.Deployment("fixture-token", api_factory=lambda _: Platform(), evidence=tmp_path)
     deployment.meta = {"namespace": "one", "ready": True, "service_attempted": True,
-                       "case_budget": 4 * CASE_ESTIMATE}
+                       "case_budget": 4 * CASE_ESTIMATE, "idle_allowance": 100_000,
+                       "access_started": time(), "ttl_hours": 6}
     calls = []
 
     def seal(action):
@@ -135,7 +136,7 @@ def test_live_deployment_settlement_is_idempotent_and_reserves_only_spend(tmp_pa
     monkeypatch.setattr(deployment, "gate3", seal)
     deployment.settle_deployment()
     deployment.settle_deployment()
-    assert calls == ["seal"] and deployment.ledger.total() == run.IDLE_ALLOWANCE + CASE_ESTIMATE
+    assert calls == ["seal"] and deployment.ledger.total() == 100_000 + CASE_ESTIMATE
 
 
 def test_startup_preflight_and_private_error_before_failed_teardown(tmp_path, monkeypatch):
@@ -171,6 +172,7 @@ def test_startup_preflight_and_private_error_before_failed_teardown(tmp_path, mo
     monkeypatch.setattr(deployment, "upload", lambda *_args: None)
     monkeypatch.setattr(deployment, "prepare_days", lambda: None)
     monkeypatch.setattr(deployment, "prepare_sprite", prepare)
+    monkeypatch.setattr(deployment, "check_lifetime", lambda *_args: None)
     monkeypatch.setattr(deployment, "gate3", gate3)
 
     def not_ready():
