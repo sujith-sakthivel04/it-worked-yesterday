@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGET = Path(__file__).with_name("measured.json")
 SQUARES = ("old_old", "old_new", "today_old", "today_new")
 # Counted by hand from the operator's records, as in eval/RESULTS.md.
-LIVE = {"cases": 7, "right_cause": 6, "fixed": 5}
+LIVE = {"cases": 10, "right_cause": 9, "fixed": 8}
 # The remaining cases use histories that a visitor cannot pick on the page.
 OTHERS = {
     "upgrade-after-service": "The upgrade came after the service had already changed",

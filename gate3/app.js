@@ -120,11 +120,16 @@ function addOptions() {
   if (!el("complaint").value) el("complaint").value = catalogue.examples[0] || "";
 }
 
+const aheadComplaint = "Please check settle-up. It works today, but will it keep working?";
+
 function toggleTyped() {
   const enabled = new FormData(el("case-form")).get("choice") === "typed";
   el("typed-field").hidden = !enabled;
   el("typed").required = enabled;
   el("typed").disabled = !enabled;
+  if (new FormData(el("case-form")).get("choice") !== "unchanged" && el("complaint").value === aheadComplaint) {
+    el("complaint").value = catalogue.examples[0] || "";
+  }
   typedError("");
   previewTyped();
 }

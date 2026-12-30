@@ -1112,7 +1112,7 @@ el("look-ahead").onclick = () => {
   fillSwitches();
   renderTry();
   runForReal();
-  el("complaint").value = "Please check settle-up. It works today, but will it keep working?";
+  el("complaint").value = aheadComplaint;
 };
 el("sound").onclick = () => {
   soundOn = !soundOn;

@@ -42,7 +42,7 @@ When today's copy passes, the worker keeps that verdict and tries three possible
 
 A proven adapter is saved in the Box folder under a name made from the failure and the changed field types. It contains no reply values. A later case with the same shape downloads it, checks the code against the same rules, and tests it as its first attempt. A missing, damaged or failing note falls back to the AI.
 
-`terminal` events carry the steps shown on the page. They name the temporary computer and the reply's hash, and leave out the reply, file paths and checkpoint names. These paths have run locally. They have not run on Fly yet.
+`terminal` events carry the steps shown on the page. They name the temporary computer and the reply's hash, and leave out the reply, file paths and checkpoint names. Looking ahead, remembering a fix and the `terminal` steps each ran on Fly on 30 December.
 
 ## Estimated spend and latency
 

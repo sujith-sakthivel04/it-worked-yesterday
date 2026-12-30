@@ -446,6 +446,7 @@ test("the same page displays real saved case evidence and handles interrupted vi
       current.waking = false;
       await until(() => tab.evaluate("!el('begin').disabled"));
       await click("begin");
+      assert.deepEqual(await tab.evaluate(`(() => { const pick = id => document.querySelector('[name=choice][value=' + id + ']').click(); pick('unchanged'); el('complaint').value = aheadComplaint; const kept = el('complaint').value === aheadComplaint; pick('number'); const reset = el('complaint').value === catalogue.examples[0]; el('complaint').value = 'My own words'; pick('renamed'); return [kept, reset, el('complaint').value]; })()`), [true, true, 'My own words']);
       await tab.evaluate("document.querySelector('[name=choice][value=typed]').click(); el('typed').value = 'bad'; el('complaint').value = 'invalid test detail';");
       await click("submit");
       await until(async () => /Put quotes/.test(await read("typed-error")));
