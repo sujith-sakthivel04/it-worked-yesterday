@@ -18,7 +18,7 @@ function many(tag, texts, className) { return texts.map(text => node(tag, text, 
 
 /* The desk */
 function scene() {
-  el("scene").innerHTML = `<svg viewBox="0 0 1440 760" preserveAspectRatio="xMaxYMax slice">
+  el("scene").innerHTML = `<svg viewBox="540 0 900 640" preserveAspectRatio="xMaxYMax meet">
   <defs><clipPath id="pane"><rect x="604" y="96" width="250" height="306" rx="4"/></clipPath>
   <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
   <path class="beam" d="M604 402 854 402 1130 640 720 640Z"/>
@@ -41,7 +41,7 @@ function scene() {
     <circle cx="1346" cy="136" r="24" fill="#FFC93C"/><path d="M1232 222q36-62 78-26 34-48 86 6v52h-164Z" fill="#7CC49A"/><path d="M1232 244q60-40 164-8v68h-164Z" fill="#F7F1DF"/>
     <path d="M1296 244c-2-34-6-50-14-66m0 0c-10-8-24-6-30 4m30-4c-2-12-14-20-26-16m26 16c4-12 18-16 28-8m-28 8c10-4 22 2 24 14" fill="none" stroke="#2B1A10" stroke-width="5" stroke-linecap="round"/>
     <text x="1314" y="272" class="poster-type">Weekend</text><text x="1314" y="292" class="poster-type">by the sea</text></g>
-  <rect x="0" y="610" width="1440" height="26" fill="#B4703A"/><rect x="0" y="610" width="1440" height="7" fill="#D08C50"/><rect x="0" y="636" width="1440" height="124" fill="#5A2F1A"/><rect x="0" y="636" width="1440" height="10" fill="#43210F"/>
+  <rect x="-3000" y="610" width="8000" height="26" fill="#B4703A"/><rect x="-3000" y="610" width="8000" height="7" fill="#D08C50"/><rect x="-3000" y="636" width="8000" height="124" fill="#5A2F1A"/><rect x="-3000" y="636" width="8000" height="10" fill="#43210F"/>
   <g class="computer">
     <path d="M986 520h100l12 78H974Z" fill="#D9CDB8"/><path d="M986 520h100l3 20H983Z" fill="#B9AB93"/><rect x="940" y="596" width="192" height="16" rx="6" fill="#EFE6D6"/>
     <rect x="856" y="236" width="360" height="292" rx="18" fill="#2B1A10" opacity=".28" transform="translate(12 10)"/><rect x="856" y="236" width="360" height="292" rx="18" fill="#EFE6D6"/><path d="M856 492h360v18a18 18 0 0 1-18 18H874a18 18 0 0 1-18-18Z" fill="#D9CDB8"/>
