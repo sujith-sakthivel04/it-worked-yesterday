@@ -1,6 +1,8 @@
 # It Worked Yesterday
 
-It Worked Yesterday finds what broke a demo app by testing earlier and current copies with old and new replies from an outside service.
+**Don't roll back your day. Replay it.**
+
+Two small changes can break an app together, even when each one is fine alone. It Worked Yesterday is a personal agent that reopens earlier copies of a project on Fly.io Sprites. It finds out whether your change, an outside change or both broke it, then tests a small fix that keeps today's work. This first version works on one demo app.
 
 [demo clip goes here]
 
