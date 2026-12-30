@@ -12,10 +12,10 @@ from gate2.fixtures import digest, encode
 from gate3.investigate import MESSAGES
 from gate3.recorded import scrub
 from gate3.scenario import CHOICES, DAYS, EXAMPLES, public_days, public_replies, typed_value
-from gate3.web import HEADERS
+from gate3.web import HEADERS, STATIC
 
 SOURCE = Path(__file__).resolve().parent
-ASSETS = ("app.css", "app.js", "icon.svg")
+ASSETS = tuple(STATIC)
 FINISHED = {"CLOSED", "NOT_SURE", "CANNOT_REPRODUCE"}
 
 
@@ -87,6 +87,7 @@ def build(out, paths, live_url=None):
     for name in ASSETS:
         copyfile(SOURCE / name, out / name)
     (api / "days.json").write_bytes(encode({"days": public_days(), "replies": public_replies(), "examples": EXAMPLES}))
+    copyfile(SOURCE / "measured.json", api / "measured.json")
     (api / "recorded.json").write_bytes(encode({"recorded": True, "cases": recordings}))
 
 

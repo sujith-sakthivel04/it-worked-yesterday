@@ -19,6 +19,7 @@ const checks = {new_reply: "Today's reply works", old_reply: "The old reply stil
 const failures = {"reference:string_type": "The app expected the reference as text, but received a number.",
   "currency:mismatch": "The app rejected the currency in the reply.",
   "reference:digits_only": "The reference wasn't a string of digits.", "rate:invalid": "The app rejected the rate reply."};
+const hooks = {};
 const storageKey = "iwy.current-case";
 const backup = document.documentElement.dataset.mode === "recorded";
 let catalogue = {days: [], replies: [], examples: []};
@@ -35,7 +36,8 @@ class RequestError extends Error {
 
 async function request(path, value) {
   if (backup) {
-    const local = {"/api/days": "./api/days.json", "/api/recorded": "./api/recorded.json"}[path];
+    const local = {"/api/days": "./api/days.json", "/api/recorded": "./api/recorded.json",
+      "/api/measured": "./api/measured.json"}[path];
     if (!local || value !== undefined) throw new RequestError("Only recorded cases are available here.", 404);
     path = local;
   }
@@ -67,11 +69,13 @@ function notice(message = "") {
 function show(name, focus = false) {
   const changed = screen !== name;
   screen = name;
+  document.body.dataset.screen = name;
   for (const section of ["start", "setup", "investigate", "answer"]) {
     el(section).hidden = section !== name && !(name === "answer" && section === "investigate");
   }
   el("short-answer").hidden = name !== "answer";
   el("recorded-controls").hidden = mode !== "recorded";
+  if (changed && name !== "answer") scrollTo(0, 0);
   if (focus && changed) el(name).querySelector("[tabindex='-1']")?.focus();
 }
 
@@ -361,6 +365,7 @@ function renderJourney(journey, finished = false) {
     renderJourney.previous = journey;
     renderJourney.noteCount = journey.notes.length;
   }
+  hooks.journey?.(journey, finished);
   updateClock();
 }
 
@@ -469,6 +474,7 @@ function renderAnswer(journey) {
   el("no-fix").hidden = !reason;
   update(el("no-fix"), reason);
   renderReveal(value);
+  hooks.answer?.(journey, verdict, repaired);
   if (!journey.answerFocused) {
     journey.answerFocused = true;
     el("verdict").focus({preventScroll: true});
@@ -486,6 +492,8 @@ function renderLive() {
 
 function accept(value) {
   updateJourney(live, value);
+  // A visitor may wait in another tab.
+  document.title = terminal.has(value.state) ? (verdicts[value.verdict]?.[0] || "Case finished") + " · It Worked Yesterday" : "Investigating… · It Worked Yesterday";
   if (terminal.has(value.state)) {
     pendingCancel = false;
     if (readStored()?.id === value.id) storeCase(null);
@@ -550,6 +558,7 @@ function beginSetup() {
   clearTimeout(polling);
   serial++;
   unlocked = null;
+  document.title = "It Worked Yesterday";
   notice("");
   el("case-form").hidden = false;
   el("confirmation").hidden = true;
@@ -624,9 +633,35 @@ function recordedFinal() {
     replay.elapsed = journey.proof.seconds || 0;
   }
   replay.finished = true;
+  if (replay.events.length) showSeek();
   el("pause").hidden = true;
   renderJourney(journey, true);
   renderAnswer(journey);
+}
+
+function showSeek() {
+  const events = replay.events, length = events.length ? events.at(-1).at - replay.base : 0;
+  el("seek").value = length ? Math.min(1000, Math.round(replay.elapsed / length * 1000)) : 0;
+  el("seek").setAttribute("aria-valuetext", shortTime(replay.elapsed));
+}
+
+function seek(share) {
+  if (!replay?.events.length) return;
+  clearTimeout(replayTimer);
+  const old = replay.journey;
+  replay.journey = newJourney(old.info);
+  replay.journey.guess = old.guess;
+  replay.journey.rang = replay.journey.answerFocused = true;
+  Object.assign(replay, {elapsed: (replay.events.at(-1).at - replay.base) * share, index: 0, finished: false, wall: performance.now()});
+  el("pause").hidden = false;
+  while (replay.index < replay.events.length && replay.events[replay.index].at - replay.base <= replay.elapsed) {
+    consume(replay.journey, replay.events[replay.index++]);
+  }
+  if (replay.index >= replay.events.length) return recordedFinal();
+  renderJourney(replay.journey);
+  el("seek").focus({preventScroll: true});
+  showSeek();
+  if (!replay.paused) playTick();
 }
 
 function playTick() {
@@ -640,6 +675,7 @@ function playTick() {
   }
   if (replay.index >= replay.events.length) return recordedFinal();
   renderJourney(journey);
+  showSeek();
   replayTimer = setTimeout(playTick, 125);
 }
 
@@ -650,12 +686,12 @@ function startRecording(saved, from) {
     const events = (saved.events || []).filter(event => Number.isFinite(event.at));
     const journey = newJourney({day: saved.reveal?.day || saved.day || "monday", complaint: saved.complaint});
     journey.finishedRecording = !events.length;
-    replay = {saved, events, journey, from, elapsed: 0, index: 0, speed: 1, wall: performance.now(),
+    replay = {saved, events, journey, from, elapsed: 0, index: 0, speed: 8, wall: performance.now(),
       base: events[0]?.at || 0, started: saved.started_at ||
         events.find(event => ["FREEZING", "REPRODUCING"].includes(event.state))?.at};
-    el("speed-one").hidden = el("speed-eight").hidden = el("pause").hidden = !events.length;
-    el("speed-one").setAttribute("aria-pressed", "true");
-    el("speed-eight").setAttribute("aria-pressed", "false");
+    el("speed-one").hidden = el("speed-eight").hidden = el("pause").hidden = el("seek-label").hidden = !events.length;
+    el("speed-one").setAttribute("aria-pressed", "false");
+    el("speed-eight").setAttribute("aria-pressed", "true");
     update(el("pause"), "Pause");
     const duration = (saved.proof || saved).seconds;
     update(el("recorded-time"), !events.length && duration ? "Finished in " + duration + " seconds" : "");
@@ -682,7 +718,7 @@ async function watchRecorded() {
     }));
     notice("");
     picker.showModal();
-  } catch (error) { notice(error.message + " You can still investigate a day."); }
+  } catch (error) { notice(error.message + " Try again in a moment."); }
 }
 
 function playbackSpeed(speed) {
@@ -790,6 +826,7 @@ el("pause").onclick = () => {
   update(el("pause"), replay.paused ? "Play" : "Pause");
   if (!replay.paused) playTick();
 };
+el("seek").addEventListener("input", event => seek(event.target.value / 1000));
 el("show-proof").onclick = showProof;
 setInterval(updateClock, 250);
 

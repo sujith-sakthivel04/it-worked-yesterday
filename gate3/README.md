@@ -74,6 +74,12 @@ The browser tests use the installed Chromium browser and Node's built-in APIs. S
 node --test gate3/test_page.mjs
 ```
 
+The start page reads `gate3/measured.json`. Rebuild it after a new evaluation run, or a test will report that the numbers no longer match. The live record is typed by hand in `gate3/measured.py`.
+
+```powershell
+.\.venv-gate2\Scripts\python.exe -m gate3.measured
+```
+
 ## Recorded backup
 
 Export a finished Gate 3 live case first, then build the backup folder.

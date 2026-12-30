@@ -34,7 +34,8 @@ STATUS = {"cold", "stopped", "suspended", "warm_stopped"}
 PATIENT_SOURCE = (*PATIENT_FILES, "gate3/__init__.py", "gate3/trial.py")
 SERVICE_SOURCE = (*CONTROLLER_FILES, "gate2/trial.py", "gate2/spend.py", "gate1/budget.py", *("gate3/" + file for file in (
     "__init__.py", "investigate.py", "live.py", "queue.py", "recorded.py", "runtime.py", "scenario.py", "trial.py",
-    "startup.py", "web.py", "index.html", "app.css", "app.js", "icon.svg")))
+    "startup.py", "web.py", "index.html", "app.css", "app.js", "day.js", "icon.svg",
+    "title.woff2", "text.woff2", "measured.json")))
 HEALTH = ("import json,urllib.request; print(json.load(urllib.request.urlopen("
           "'http://127.0.0.1:8080/api/health',timeout=3))['ready'])")
 

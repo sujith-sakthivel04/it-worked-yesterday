@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from gate3.static import build
+from gate3.static import ASSETS, build
 
 FIXTURE = Path(__file__).with_name("fixtures") / "page-cases.json"
 
@@ -26,7 +26,7 @@ def test_static_build_reuses_assets_and_writes_a_relative_read_only_site(tmp_pat
     assert 'data-mode="recorded"' in html and 'http-equiv="Content-Security-Policy"' in html
     assert "form-action &#x27;none&#x27;" in html and "Try the live version" in html
     assert 'src="./app.js"' in html and 'href="./app.css"' in html
-    for name in ("app.css", "app.js", "icon.svg"):
+    for name in ASSETS:
         assert (output / name).read_bytes() == (FIXTURE.parent.parent / name).read_bytes()
     assert json.loads((output / "api" / "recorded.json").read_bytes())["cases"] == [json.loads(source.read_bytes())]
 
@@ -50,3 +50,8 @@ def test_static_build_refuses_ineligible_recording_before_writing(tmp_path, alte
 def test_static_build_refuses_non_https_or_credentialed_live_links(tmp_path, url):
     with pytest.raises(ValueError, match="HTTPS address"):
         build(tmp_path / "publish", [sample(tmp_path)], url)
+
+
+def test_the_start_page_numbers_match_the_saved_evaluation():
+    from gate3.measured import TARGET, condense
+    assert json.loads(TARGET.read_bytes()) == condense()

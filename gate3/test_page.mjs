@@ -32,14 +32,16 @@ const catalogue = {
 };
 
 const plainHeaders = {
-  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'",
   "X-Content-Type-Options": "nosniff"
 };
 
 function fixtureServer() {
   const current = {sample: samples.both_together, stage: "queued", ready: true, recorded: samples.gate2};
   const assets = {"/": ["index.html", "text/html"], "/app.css": ["app.css", "text/css"],
-    "/app.js": ["app.js", "application/javascript"], "/icon.svg": ["icon.svg", "image/svg+xml"]};
+    "/app.js": ["app.js", "application/javascript"], "/day.js": ["day.js", "application/javascript"],
+    "/icon.svg": ["icon.svg", "image/svg+xml"], "/title.woff2": ["title.woff2", "font/woff2"],
+    "/text.woff2": ["text.woff2", "font/woff2"], "/api/measured": ["measured.json", "application/json"]};
   const http = createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
@@ -49,7 +51,7 @@ function fixtureServer() {
     };
     if (assets[path]) {
       const [file, type] = assets[path];
-      const source = readFileSync(join(root, file), "utf8").replace("<!-- mode -->", '<span class="mode">LOCAL TEST</span>');
+      const source = type.startsWith("font/") ? readFileSync(join(root, file)) : readFileSync(join(root, file), "utf8").replace("<!-- mode -->", '<span class="mode">LOCAL TEST</span>');
       res.writeHead(200, {...plainHeaders, "Content-Type": type + "; charset=utf-8"});
       res.end(source);
       return;
@@ -271,6 +273,55 @@ test("the same page displays real saved case evidence and handles interrupted vi
       });
     }
 
+    await t.test("the desk, the measured answers and the game work before any case runs", async () => {
+      await reset();
+      const move = hour => tab.evaluate("el('clock').value = " + hour + "; el('clock').dispatchEvent(new Event('input'))");
+      const gone = () => tab.evaluate("document.querySelectorAll('#scene .thing.gone').length");
+      assert.equal(await tab.evaluate("el('desk').dataset.works"), "false");
+      await move(5);
+      assert.match(await read("clock-says"), /Still broken/);
+      assert.equal(await gone(), 2);
+      await move(2);
+      assert.match(await read("clock-says"), /works at last/);
+      assert.equal(await gone(), 5);
+      await click("keep-today");
+      assert.equal(await gone(), 0);
+      assert.equal(await tab.evaluate("el('desk').dataset.works"), "true");
+      await until(async () => await read("try-verdict") === "It took both.");
+      assert.match(await read("try-rollback"), /10:00 works too, but you lose/);
+      await tab.evaluate("el('try-day').children[1].click()");
+      assert.equal(await read("try-verdict"), "It was your change.");
+      for (let i = 0; i < 5; i++) await tab.evaluate("document.querySelector('#game .answer').click(); document.querySelector('#game .primary').click()");
+      assert.match(await read("game"), /You got 1 of 5\. The AI got 1\./);
+      await click("try-live");
+      assert.ok(await seen("setup"));
+      assert.equal(await tab.evaluate("document.querySelector('[name=day]:checked').value + document.querySelector('[name=choice]:checked').value"), "tuesdaynumber");
+    });
+
+    await t.test("a guess, the rollback cost, the report and the slider follow the case", async () => {
+      await start();
+      current.stage = "first";
+      await until(() => seen("predict"));
+      await tab.evaluate("document.querySelectorAll('#predict .answer')[2].click()");
+      finish();
+      await until(() => seen("rollback"));
+      assert.match(await read("your-guess"), /You were right/);
+      assert.match(await read("rollback"), /Roll back to 10:00.*The library upgrade.*The poster/s);
+      const report = await tab.evaluate("reportText(live)");
+      assert.match(report, /\| Today's app \| works \| broken \|/);
+      assert.match(report, /\| 09:10 \| not needed \| not needed \|/);
+      current.recorded = samples.both_together;
+      await tab.evaluate("document.querySelector('#answer-recorded').click()");
+      await until(() => seen("seek"));
+      const move = share => tab.evaluate("el('seek').value = " + share + "; el('seek').dispatchEvent(new Event('input'))");
+      await move(1000);
+      assert.ok(await seen("answer"));
+      await move(0);
+      assert.equal(await seen("answer"), false);
+      assert.equal(await read("a"), "—");
+      current.recorded = samples.gate2;
+    });
+
     await t.test("expired, failed, and cancelled cases offer a next step", async () => {
       for (const [stage, label] of [["expired", "The case expired."], ["failed", "The case stopped."],
         ["cancelled", "The case was cancelled."]]) {
@@ -377,6 +428,8 @@ test("static backup replays and opens proof at both widths from its own subfolde
     assert.equal(build.status, 0, build.stderr);
     const assets = {"/project/": ["index.html", "text/html"], "/project/app.css": ["app.css", "text/css"],
       "/project/app.js": ["app.js", "application/javascript"], "/project/icon.svg": ["icon.svg", "image/svg+xml"],
+      "/project/day.js": ["day.js", "application/javascript"], "/project/title.woff2": ["title.woff2", "font/woff2"],
+      "/project/text.woff2": ["text.woff2", "font/woff2"], "/project/api/measured.json": ["api/measured.json", "application/json"],
       "/project/api/days.json": ["api/days.json", "application/json"],
       "/project/api/recorded.json": ["api/recorded.json", "application/json"]};
     const http = createServer((request, response) => {

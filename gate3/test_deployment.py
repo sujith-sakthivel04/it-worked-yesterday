@@ -79,6 +79,9 @@ raise SystemExit(serve(root, host='127.0.0.1', port=int(sys.argv[2])))
                 assert b"It Worked Yesterday" in page.read()
             with opener.open(base + "/app.js", timeout=2) as script:
                 assert script.headers["Content-Security-Policy"]
+            for name in ("day.js", "title.woff2", "text.woff2", "api/measured"):
+                with opener.open(base + "/" + name, timeout=2) as part:
+                    assert part.read()
             assert json.loads((private / "http-startup.json").read_text())["error"] is None
         finally:
             server.terminate()

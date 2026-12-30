@@ -13,6 +13,14 @@ Two small changes can break an app together, even when each one is fine alone. I
 
 Allow 2 to 3 minutes for the main live case. The number of live cases is limited.
 
+The start page needs no live case:
+
+- Drag the day back and watch what a rollback costs you.
+- Change your side, the service's side or both, and see results we measured earlier.
+- Guess what broke five days, with the same clues we gave an AI.
+
+After a case you can copy a link to it, save a report, or move through the recording with a slider.
+
 ## The idea
 
 Pick Monday and a number reply. The older app accepts either reply, and today's app still works with the old reply. Only today's app with the new reply fails.
@@ -84,7 +92,7 @@ py -3.12 -m venv .venv-gate2-v1
 
 Open the [local test page](http://127.0.0.1:8080). The local server uses stand-ins for Fly, Box, and Groq.
 
-[Gate 1 checks](gate1/README.md) · [Gate 2 case runner](gate2/README.md) · [Gate 3 deployment and recorded backup](gate3/README.md) · [Decision logic](docs/DECISION_LOGIC.md) · [MIT license](LICENSE)
+[Gate 1 checks](gate1/README.md) · [Gate 2 case runner](gate2/README.md) · [Gate 3 deployment and recorded backup](gate3/README.md) · [Decision logic](docs/DECISION_LOGIC.md) · [MIT license](LICENSE) · [Font license](gate3/FONTS.txt)
 
 ## AI tools
 

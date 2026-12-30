@@ -20,9 +20,11 @@ CANCEL_SECRET = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 APPLICABLE = re.compile(r"\b(?:settl\w*|owe\w*|balance\w*|split\w*)\b", re.I)
 ASSETS = Path(__file__).parent
 COOKIE = "iwy_visitor"
+STATIC = {"app.css": "text/css", "app.js": "application/javascript", "day.js": "application/javascript",
+          "icon.svg": "image/svg+xml", "title.woff2": "font/woff2", "text.woff2": "font/woff2"}
 HEADERS = {
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; "
                                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -112,17 +114,18 @@ def create_app(queue, model, supervisor, *, local=False, public_origin=None, rea
         page = (ASSETS / "index.html").read_text(encoding="utf-8")
         return page.replace("<!-- mode -->", '<span class="mode">LOCAL TEST</span>' if local else "")
 
-    @app.get("/app.js")
-    def script():
-        return Response((ASSETS / "app.js").read_text(encoding="utf-8"), media_type="application/javascript")
+    def asset(name, media_type):
+        @app.get("/" + name, name=name)
+        def send():
+            content = (ASSETS / name).read_bytes()
+            return Response(content if media_type.startswith("font/") else content.replace(b"\r\n", b"\n"), media_type=media_type)
 
-    @app.get("/app.css")
-    def style():
-        return Response((ASSETS / "app.css").read_text(encoding="utf-8"), media_type="text/css")
+    for name, media_type in STATIC.items():
+        asset(name, media_type)
 
-    @app.get("/icon.svg")
-    def icon():
-        return Response((ASSETS / "icon.svg").read_text(encoding="utf-8"), media_type="image/svg+xml")
+    @app.get("/api/measured")
+    def measured():
+        return Response((ASSETS / "measured.json").read_bytes(), media_type="application/json")
 
     @app.get("/api/health")
     def health():
