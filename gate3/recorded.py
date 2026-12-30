@@ -5,6 +5,10 @@ from gate3.investigate import MESSAGES
 from gate3.scenario import sensitive
 
 
+# Kept by the operator after an export. The first is the first choice on the page.
+RECORDINGS = ("recorded-monday.json", "recorded-early-warning.json", "recorded-tuesday.json")
+
+
 def scrub(value, secret=""):
     if isinstance(value, str):
         return "[redacted]" if sensitive(value, secret) else value

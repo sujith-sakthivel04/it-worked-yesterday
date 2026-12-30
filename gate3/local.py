@@ -18,7 +18,7 @@ from gate2.fixtures import digest, encode, reply
 from gate2.run import EVIDENCE as GATE2_EVIDENCE, PATIENT_FILES, REPO
 from gate3.console import answered, asked, opened, silent
 from gate3.queue import Queue
-from gate3.recorded import from_gate2
+from gate3.recorded import RECORDINGS, from_gate2
 from gate3.rename import moves, written
 from gate3.runtime import Runtime, Supervisor, load_recorded
 from gate3.scenario import DAYS, PINS, record
@@ -161,8 +161,12 @@ def local_app(root, snapshots):
     return create_app(queue, model, Supervisor(runtime.work), local=True, recorded=local_recording)
 
 
-def local_recording():
-    saved = load_recorded(REPO / ".gate3-evidence/recorded.json")
+def local_recording(evidence=REPO / ".gate3-evidence"):
+    # The same recordings, in the same order, as setup puts on the live page.
+    cases = [case for case in map(load_recorded, (evidence / name for name in RECORDINGS)) if case]
+    if cases:
+        return {"cases": cases}
+    saved = load_recorded(evidence / "recorded.json")
     if saved:
         return saved
     for path in sorted(GATE2_EVIDENCE.glob("case-*.json")):

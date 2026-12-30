@@ -479,7 +479,7 @@ function reportText(journey) {
   const value = journey.status || {}, proof = journey.proof || {};
   const say = result => (results[result]?.[0] || "not needed").replace(/^[✓✕?] /, "");
   const day = catalogue.days.find(item => item.id === journey.info.day);
-  const lines = ["# It worked yesterday: case report", "", "**" + el("verdict").textContent + "** " + el("verdict-detail").textContent, "",
+  const lines = ["# It Worked Yesterday: case report", "", "**" + el("verdict").textContent + "** " + el("verdict-detail").textContent, "",
     "- Complaint: " + (journey.info.complaint || value.complaint || "not saved"), "- Day: " + (day?.name || "unknown"),
     "- Time: " + (value.seconds ?? proof.seconds ?? "unknown") + " seconds", "- Computers opened: " + journey.opened,
     "- Lock code: " + (value.lock_code || "not saved"), ""];
@@ -563,9 +563,10 @@ async function shareCase() {
 function tone(kind) {
   if (!soundOn) return;
   audio ||= new AudioContext();
-  const notes = {open: [[330, 0]], good: [[523, 0], [659, .1], [784, .2]], bad: [[262, 0], [208, .14]], tick: [[880, 0]], pass: [[1174, 0]]}[kind];
+  const notes = {open: [[330, 0]], good: [[523, 0], [659, .1], [784, .2]], back: [[988, 0], [784, .12], [659, .24], [523, .36], [392, .48]], bad: [[262, 0], [208, .14]], tick: [[880, 0]], pass: [[1174, 0]]}[kind];
   if (kind === "crack") return shatter();
   for (const [pitch, wait] of notes) {
+    if (kind === "good" || kind === "back") { chime(pitch, wait); continue; }
     const wave = audio.createOscillator(), level = audio.createGain(), at = audio.currentTime + wait;
     wave.type = "triangle";
     wave.frequency.value = pitch;
@@ -575,6 +576,21 @@ function tone(kind) {
     wave.connect(level).connect(audio.destination);
     wave.start(at);
     wave.stop(at + .35);
+  }
+}
+
+/* A struck glass: one clear note and two that a glass adds by itself. */
+function chime(pitch, wait = 0, loud = .13) {
+  const at = audio.currentTime + wait;
+  for (const [times, share, long] of [[1, 1, 1.9], [2.76, .34, .9], [5.4, .12, .4]]) {
+    const wave = audio.createOscillator(), level = audio.createGain();
+    wave.frequency.value = pitch * times;
+    level.gain.setValueAtTime(.0001, at);
+    level.gain.exponentialRampToValueAtTime(loud * share, at + .008);
+    level.gain.exponentialRampToValueAtTime(.0001, at + long);
+    wave.connect(level).connect(audio.destination);
+    wave.start(at);
+    wave.stop(at + long);
   }
 }
 
@@ -694,7 +710,7 @@ function ambience() {
     filter.connect(level).connect(audio.destination);
     hum = {level, filter, waves: [110, 164.8, 220.9].map(pitch => {
       const wave = audio.createOscillator();
-      wave.type = "sawtooth";
+      wave.type = "triangle";
       wave.frequency.value = pitch;
       wave.connect(filter);
       wave.start();
@@ -703,9 +719,20 @@ function ambience() {
   }
   if (!hum) return;
   const light = sounding, at = audio.currentTime;
-  hum.level.gain.setTargetAtTime(soundOn && !document.hidden ? .018 : 0, at, .4);
+  hum.level.gain.setTargetAtTime(soundOn && !document.hidden ? .06 : 0, at, .4);
   hum.filter.frequency.setTargetAtTime(light > 6.5 ? 190 : 760 - light * 70, at, .8);
   hum.waves[1].frequency.setTargetAtTime(light > 6.5 ? 130.8 : light > 5.5 ? 155.6 : 164.8, at, .8);
+}
+
+/* Now and then a glass rings by itself, higher in the morning and lower at night. */
+let ringing;
+function ringLater() {
+  clearTimeout(ringing);
+  if (!soundOn) return;
+  ringing = setTimeout(() => {
+    if (!document.hidden) chime([440, 523.3, 587.3, 659.3, 880][Math.floor(Math.random() * 5)] * (sounding > 6.5 ? .5 : 1), 0, .035);
+    ringLater();
+  }, 1800 + Math.random() * 3200);
 }
 
 /* A picture of the result, made in the browser. */
@@ -757,6 +784,42 @@ const CHAPTERS = [["desk", "Now", 6], ["fly", "Go back", 5], ["best", "What it d
   ["results", "Results", 10], ["check", "Check your own", 11], ["solve", "Be the agent", 7], ["guess", "Beat the AI", 9], ["dawn", "Tomorrow", 2.7]];
 // Without the glass the page keeps one dark background, so its words stay light.
 const bright = light => light <= 6 || stage.ready && (light === 9 || light === 11);
+const RAIL = ["best", "try", "how", "results", "check"], rail = {links: [], reach: node("i", "", "reach"), head: node("i", "", "playhead")};
+function fillRail() {
+  rail.links = RAIL.map(id => {
+    const link = node("a", CHAPTERS.find(row => row[0] === id)[1]);
+    link.href = "#" + id;
+    link.dataset.id = id;
+    link.onclick = event => { event.preventDefault(); stopTour(); go(id); };
+    link.onpointerenter = link.onfocus = () => reachTo(link);
+    link.onpointerleave = link.onblur = () => el("rail").classList.remove("reaching");
+    return link;
+  });
+  el("rail").replaceChildren(...rail.links, rail.reach, rail.head);
+}
+const middleOf = link => (link.offsetLeft + link.offsetWidth / 2) / Math.max(1, el("rail").clientWidth);
+function followRail(here) {
+  for (const link of rail.links) {
+    link.hidden = el(link.dataset.id).hidden;
+    if (link.dataset.id === here) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current");
+  }
+  if (screen !== "start" || !el("rail").offsetWidth) return;
+  // The marker reaches a name exactly when its part of the page arrives.
+  const stops = [[0, 0], ...rail.links.filter(link => !link.hidden).map(link => [el(link.dataset.id).getBoundingClientRect().top + scrollY, middleOf(link)]),
+    [document.documentElement.scrollHeight - innerHeight, 1]];
+  const next = Math.max(1, stops.findIndex(stop => stop[0] > scrollY + 2)), done = stops.at(-1)[0] <= scrollY + 2;
+  const [from, to] = [stops[next - 1], stops[next]], share = Math.min(1, Math.max(0, (scrollY - from[0]) / Math.max(1, to[0] - from[0])));
+  rail.at = done ? 1 : from[1] + (to[1] - from[1]) * share;
+  el("rail").style.setProperty("--at", rail.at.toFixed(4));
+}
+/* Pointing at a name draws the distance from here to there. */
+function reachTo(link) {
+  const at = screen === "start" ? rail.at || 0 : 0, to = middleOf(link), style = el("rail").style;
+  style.setProperty("--from", Math.min(at, to).toFixed(4));
+  style.setProperty("--span", Math.abs(to - at).toFixed(4));
+  el("rail").classList.add("reaching");
+}
+fillRail();
 function openMenu() {
   if (el("menu").open) return;
   stopTour();
@@ -782,8 +845,7 @@ function pointAt(item) {
 function go(id, long = 0) {
   if (screen !== "start") el("home").click();
   const top = id === "desk" ? 0 : el(id).getBoundingClientRect().top + scrollY;
-  if (long) glide(top, long);
-  else scrollTo({top, behavior: calm.matches ? "instant" : "smooth"});
+  glide(top, long || Math.min(1500, 600 + Math.abs(top - scrollY) / 10));
 }
 
 /* The tour drives the real page. Any scroll, touch or Escape hands control back. */
@@ -798,6 +860,18 @@ function glide(top, long) {
     if (t < 1) requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
+}
+/* The title takes you back, all the way. */
+function backToTop() {
+  const far = scrollY, long = Math.min(1700, 600 + far / 9), title = el("home");
+  stopTour();
+  touring.run++;
+  setHour(6, true);
+  if (far < 2) return;
+  title.classList.add("back");
+  tone("back");
+  glide(0, long);
+  setTimeout(() => title.classList.remove("back"), long);
 }
 const flyTo = share => el("fly").offsetTop + (el("fly").offsetHeight - innerHeight) * share;
 const TOUR = [
@@ -1046,6 +1120,7 @@ function follow() {
   if (!el("menu").open) document.body.dataset.sky = bright(light) ? "day" : "night";
   sounding = light;
   update(el("where"), here ? here[1] : screen === "setup" ? "New case" : "Case");
+  followRail(here?.[0]);
   for (const link of el("chapters").children) link.hidden = el(link.dataset.id).hidden;
   for (const link of el("chapters").children) if (link.dataset.id === here?.[0]) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current");
   const done = start ? scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight) * 6 : 6;
@@ -1074,8 +1149,9 @@ el("tour-stop").onclick = stopTour;
 for (const button of document.querySelectorAll("[data-tour]")) button.onclick = () => startTour(button.from || 0);
 for (const button of document.querySelectorAll("[data-picture]")) button.onclick = () => savePicture(button.dataset.picture);
 el("menu").querySelector("[data-recorded]").addEventListener("click", () => el("menu").close());
-el("to-top").onclick = () => { setHour(6, true); go("desk"); };
-for (const name of ["wheel", "touchmove"]) addEventListener(name, stopTour, {passive: true});
+el("to-top").onclick = backToTop;
+// A visitor's own scroll always wins over one the page started.
+for (const name of ["wheel", "touchmove"]) addEventListener(name, () => { stopTour(); touring.run++; }, {passive: true});
 document.addEventListener("visibilitychange", ambience);
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") return stopTour();
@@ -1103,7 +1179,7 @@ for (const slot of document.querySelectorAll(".row-slot, .case-slot")) {
 // Buttons lean towards the pointer.
 let leaning;
 addEventListener("pointermove", event => {
-  const item = event.pointerType === "mouse" && !calm.matches ? event.target.closest?.("main .primary, main .secondary, .island, .wordmark") : null;
+  const item = event.pointerType === "mouse" && !calm.matches ? event.target.closest?.("main .primary, main .secondary") : null;
   if (leaning && leaning !== item) for (const name of ["--lean-x", "--lean-y"]) leaning.style.removeProperty(name);
   leaning = item;
   if (!item) return;
@@ -1141,6 +1217,7 @@ el("sound").onclick = () => {
   update(el("sound-label"), soundOn ? "Sound on" : "Sound off");
   tone("good");
   ambience();
+  ringLater();
 };
 function fillSwitches() {
   switchButtons(el("try-day"), daySwitch.map(row => [row[1], row[2]]), index => daySwitch[index][0] === picked.day, index => { picked.day = daySwitch[index][0]; });

@@ -21,15 +21,13 @@ from gate2.transfer import make_directories, prepare_private, save_child
 from gate3.judging import (MAX_CAP, MAX_DAILY_CASES, MAX_TTL, PROBES_PER_CASE, cap_micros,
                            idle_allowance, persistent_limit_cents, reserve_setup, utc)
 from gate3.queue import CASE_ESTIMATE, DAILY_LIMIT, GATE_CAP, IDLE_ALLOWANCE
-from gate3.recorded import encoded_record, from_gate2
+from gate3.recorded import RECORDINGS, encoded_record, from_gate2
 from gate3.scenario import DAYS, PINS
 from gate3.startup import ERRORS, LOG, PREFIX
 
 AI_PAUSE = 12  # seconds between comparison questions, to stay under the free per-minute limit
 
 EVIDENCE = REPO / ".gate3-evidence"
-# Kept by the operator after an export. The first is the first choice on the page.
-RECORDINGS = ("recorded-monday.json", "recorded-early-warning.json", "recorded-tuesday.json")
 GATE2_CASES = ("3f3f0614244c", "a17728df95ff", "50a663657461")
 SETUP_SECONDS = 600
 STATUS = {"cold", "stopped", "suspended", "warm_stopped"}

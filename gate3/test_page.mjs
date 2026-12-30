@@ -359,6 +359,19 @@ test("the same page displays real saved case evidence and handles interrupted vi
       await tab.evaluate("el('chapters').children[5].click()");
       assert.equal(await tab.evaluate("el('menu').open"), false);
       await until(async () => await read("where") === "Results");
+      // The title goes all the way back to the top, however far down the page is.
+      await tab.evaluate("touring.run++; scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})");
+      assert.ok(await tab.evaluate("scrollY > innerHeight * 3"));
+      await tab.evaluate("el('home').click()");
+      await until(async () => await tab.evaluate("scrollY === 0 && !el('home').classList.contains('back')"));
+      // Every name in the bar opens its own part, and the bar never covers its heading.
+      for (const [index, id] of ["try", "how", "results", "check"].entries()) {
+        if (!await tab.evaluate("el('rail').offsetWidth > 0")) break;
+        await tab.evaluate("el('rail').querySelectorAll('a')[" + (index + 1) + "].click()");
+        await until(async () => await tab.evaluate("el('rail').querySelector('[aria-current]')?.dataset.id === '" + id + "' && Math.abs(el('" + id + "').getBoundingClientRect().top) < 2"));
+        assert.ok(await tab.evaluate("el('" + id + "').querySelector('h2').getBoundingClientRect().top >= document.querySelector('.bar').getBoundingClientRect().bottom"));
+      }
+      assert.ok(await tab.evaluate("['home', 'sound', 'menu-open'].every(id => (box => box.left >= 0 && box.right <= innerWidth && box.height >= 44)(el(id).getBoundingClientRect()))"));
       await key("t");
       assert.ok(await seen("tour"));
       await key("Escape");

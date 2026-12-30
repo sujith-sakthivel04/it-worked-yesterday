@@ -75,7 +75,7 @@ function show(name, focus = false) {
   }
   el("short-answer").hidden = name !== "answer";
   el("recorded-controls").hidden = mode !== "recorded";
-  if (changed && name !== "answer") scrollTo(0, 0);
+  if (changed && name !== "answer") scrollTo({top: 0, behavior: "instant"});
   if (focus && changed) el(name).querySelector("[tabindex='-1']")?.focus();
 }
 
@@ -929,7 +929,7 @@ el("again").onclick = beginSetup;
 el("home").onclick = () => {
   if (mode === "recorded") back();
   else if (live && !terminal.has(live.state)) renderLive();
-  else { notice(""); show("start", true); }
+  else { notice(""); if (screen === "start") backToTop(); else show("start", true); }
 };
 el("case-form").addEventListener("submit", newCase);
 el("typed").addEventListener("input", () => { typedError(""); previewTyped(); });

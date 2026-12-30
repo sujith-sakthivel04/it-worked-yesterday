@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Reopen earlier copies of a computer and find out what broke an app that worked yesterday.">
   <meta name="theme-color" content="#F0633A">
-  <meta property="og:title" content="It worked yesterday.">
+  <meta property="og:title" content="It Worked Yesterday">
   <meta property="og:description" content="Don't roll back your day. Replay it.">
   <title>It Worked Yesterday</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
@@ -21,18 +21,23 @@
   <canvas id="stage" aria-hidden="true"></canvas>
   <a class="skip" href="#main">Skip to the case</a>
   <header class="site-header">
-    <button type="button" class="wordmark" id="home" data-lens="99">It worked yesterday</button>
-    <div class="island" data-lens="99">
-      <!-- mode -->
-      <button type="button" id="sound" class="sound" aria-pressed="false"><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i><span class="sr-only" id="sound-label">Sound off</span></button>
-      <button type="button" id="menu-open" class="menu-open" aria-haspopup="dialog"><span id="where" class="where">Now</span><span class="sheets" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span><span>Menu</span></button>
+    <div class="bar" data-lens="24">
+      <div class="brand">
+        <button type="button" class="wordmark" id="home" aria-label="It Worked Yesterday, back to the top"><span>It Worked</span> <span class="echo-word" data-word="Yesterday">Yesterday</span></button>
+        <!-- mode -->
+      </div>
+      <nav id="rail" class="rail" aria-label="Main parts"></nav>
+      <div class="controls">
+        <button type="button" id="sound" class="sound" aria-pressed="false"><svg viewBox="0 0 64 32" aria-hidden="true"><path class="horn" d="M3 12h6l9-8v24l-9-8H3z"/><g class="wire"><path d="M22 16q5-22 10 0t10 0 10 0 10 0"/></g></svg><span id="sound-label">Sound off</span></button>
+        <button type="button" id="menu-open" class="menu-open" aria-haspopup="dialog"><span id="where" class="where">Now</span><span class="sheets" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span><span>Menu</span></button>
+      </div>
     </div>
   </header>
   <main id="main">
     <p id="page-status" class="page-status" role="status" hidden></p>
     <section id="start">
       <div class="hero" id="desk">
-        <h1 tabindex="-1" data-glass><span>It worked</span> <span>yesterday.</span></h1>
+        <h1 tabindex="-1" data-glass><span>It Worked</span> <span>Yesterday</span></h1>
         <div id="day-slot" class="day-slot" aria-hidden="true"><i class="grab">Drag to go back</i></div>
         <div class="intro">
           <p class="tagline">Going back in time can fix your app. It also throws away your day.</p>

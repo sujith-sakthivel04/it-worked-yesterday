@@ -125,3 +125,11 @@ def test_detached_worker_keeps_inherited_lock_and_never_needs_public_exec(tmp_pa
     (argv, fields), = children
     assert argv[-4:] == ["-m", "gate3.live", "worker", "12"]
     assert fields["pass_fds"] == (12,) and fields["start_new_session"] and fields["cwd"] == Path(tmp_path)
+
+
+def test_local_page_shows_the_same_recordings_as_the_live_one(tmp_path):
+    from gate3.local import local_recording
+
+    for name in ("recorded-tuesday.json", "recorded-monday.json", "recorded.json"):
+        (tmp_path / name).write_text(json.dumps({"id": name}), encoding="utf-8")
+    assert local_recording(tmp_path) == {"cases": [{"id": "recorded-monday.json"}, {"id": "recorded-tuesday.json"}]}
