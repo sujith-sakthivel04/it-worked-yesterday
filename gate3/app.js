@@ -213,6 +213,7 @@ function consume(journey, event) {
     case "state":
       journey.state = event.state;
       journey.message = event.message;
+      reachStage(journey);
       if (event.state === "FREEZING") note(journey, "I think", "The app or the reply may have changed. I'll set aside the replies we can verify.");
       if (event.state === "REPRODUCING") note(journey, "I tried", "Running today's copy three times with today's reply.");
       if (event.state === "SCANNING") note(journey, "I tried", "Reopening earlier copies with both sets of replies.");

@@ -4,7 +4,7 @@
 
 const stage = (() => {
   const canvas = document.getElementById("stage");
-  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const still = matchMedia("(prefers-reduced-motion: reduce)"), mouse = matchMedia("(hover: hover)");
   const quiet = {ready: false, scene() {}, hour() {}, lanes() {}, fix() {}, open() {}, focus() {}, turn() { return 0; }, peek() {}, mood() {}, loupe() {}, photo() { return false; }};
   let gl;
   try { gl = canvas.getContext("webgl2", {antialias: false, depth: false, alpha: false, powerPreference: "high-performance"}); } catch { /* The page works without it. */ }
@@ -24,8 +24,9 @@ const stage = (() => {
   ].map(row => [...rgb(row[0]), ...rgb(row[1]), ...rgb(row[2]), row[3], row[4], ...rgb(row[5]), ...rgb(row[6]), row[7], row[8], row[9]]);
 
   const common = `#version 300 es
-  precision highp float;
-  float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }`;
+  precision highp float; precision highp int;
+  // Whole numbers give every graphics chip the same answer. Rounded fractions left hard seams on some phones.
+  float hash(vec2 p){ uvec2 q=uvec2(ivec2(floor(p)))*uvec2(1597334673u,3812015801u); uint n=(q.x^q.y)*1597334673u; return float(n>>8)/16777216.; }`;
 
   const programs = {
     /* The sky is painted small and soft. Two moods can be on it at once while one pours over the other. */
@@ -79,7 +80,7 @@ const stage = (() => {
       in vec2 uv; out vec4 color; uniform sampler2D air,words; uniform vec4 place; uniform float ink,time;
       void main(){ vec3 s=texture(air,uv).rgb; vec2 w=(uv-place.xy)/place.zw;
         if(ink>0.&&w.x>0.&&w.y>0.&&w.x<1.&&w.y<1.) s=mix(s,vec3(.086,.035,.02),texture(words,vec2(w.x,1.-w.y)).a*ink);
-        s+=(hash(gl_FragCoord.xy+fract(time))-.5)/70.; color=vec4(s,1.); }`),
+        s+=(hash(gl_FragCoord.xy+floor(fract(time)*997.))-.5)/70.; color=vec4(s,1.); }`),
     /* Pieces of the replies themselves drift past, and the moving air carries them. */
     bits: make(`#version 300 es
       in vec4 spot; uniform sampler2D flow; uniform float drift,ratio,unit; uniform vec2 pixels; out float shown; out vec2 mark; flat out float sign_; flat out float lane;
@@ -265,7 +266,7 @@ const stage = (() => {
     return {image, frame, wide, high};
   };
   let airs = [0, 1].map(() => canFlow ? target(128, 72, gl.RGBA16F, gl.HALF_FLOAT) : target(1, 1, gl.RGBA8, gl.UNSIGNED_BYTE));
-  const painting = target(480, 270, gl.RGBA8, gl.UNSIGNED_BYTE);
+  const paintings = [[480, 270], [270, 480]].map(([wide, high]) => target(wide, high, gl.RGBA8, gl.UNSIGNED_BYTE));
   const bits = array(new Float32Array(Array.from({length: 120 * 4}, random)), [4]);
   gl.vertexAttribDivisor(0, 1);
   const signs = texture(true);
@@ -637,6 +638,7 @@ const stage = (() => {
     gl.activeTexture(gl.TEXTURE0);
     const ink = drawHeading() * clear, place = headingPlace;
     let use = programs.sky;
+    const painting = paintings[ratio < 1 ? 1 : 0];
     gl.bindFramebuffer(gl.FRAMEBUFFER, painting.frame);
     gl.viewport(0, 0, painting.wide, painting.high);
     gl.useProgram(use.program);
@@ -805,7 +807,7 @@ const stage = (() => {
     }
     for (const [item, box] of seen) {
       let state = lensState.get(item);
-      const over = item.matches(":hover, :focus-visible") && !item.disabled, full = item.matches('.primary, .right, [aria-pressed="true"]:not(.sound), :has(> input:checked)');
+      const over = item.matches(mouse.matches ? ":hover, :focus-visible" : ":focus-visible") && !item.disabled, full = item.matches('.primary, .right, [aria-pressed="true"]:not(.sound), :has(> input:checked)');
       if (!state) lensState.set(item, state = {fill: full ? 1 : 0, hover: 0, drop: 0, tilt: 0, lean: 0, stirred: 0});
       const pours = item.matches(".secondary, .answer, .choice, .menu-close"), goal = full || over && pours ? 1 : 0;
       if (Math.abs(goal - state.fill) > .02) state.stirred = Math.max(state.stirred, .9);

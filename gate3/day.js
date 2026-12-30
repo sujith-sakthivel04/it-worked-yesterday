@@ -402,9 +402,13 @@ function renderScore() {
 const stageNames = [["FREEZING", "Check the saved replies"], ["REPRODUCING", "Run today's copy"], ["SCANNING", "Open earlier copies"],
   ["COMPARING", "Compare"], ["FIXING", "Write a fix"], ["PROVING", "Prove it"]];
 
-function renderStages(journey, finished) {
+function reachStage(journey) {
   const reached = stageNames.findIndex(([state]) => state === (journey.state === "LOOKING" ? "SCANNING" : journey.state));
   if (reached >= 0) journey.stage = reached;
+}
+
+function renderStages(journey, finished) {
+  reachStage(journey);
   const at = journey.stage ?? -1;
   const holder = el("stages"), later = journey.ahead.size > 0 || journey.state === "LOOKING";
   if (holder.children.length !== 6) holder.replaceChildren(...many("li", stageNames.map(row => row[1])));

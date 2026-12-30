@@ -495,6 +495,7 @@ test("the same page displays real saved case evidence and handles interrupted vi
       await start();
       await until(() => seen("film-scroll"));
       assert.ok(await tab.evaluate("document.documentElement.scrollWidth <= innerWidth"));
+      assert.equal(await tab.evaluate(`(() => { const jump = newJourney({day: 'monday'}); ['FREEZING', 'PROVING', 'CLOSED'].forEach((state, seq) => consume(jump, {type: 'state', seq: seq + 1, state, message: ''})); return jump.stage; })()`), 5);
       assert.ok(await tab.evaluate("el('film-scroll').scrollWidth > el('film-scroll').clientWidth"));
       assert.equal(await tab.evaluate("el('film-scroll').tabIndex"), 0);
       await tab.evaluate("el('film-scroll').focus()");
