@@ -40,8 +40,8 @@ function fixtureServer() {
   const current = {sample: samples.both_together, stage: "queued", ready: true, recorded: samples.gate2};
   const assets = {"/": ["index.html", "text/html"], "/app.css": ["app.css", "text/css"],
     "/app.js": ["app.js", "application/javascript"], "/day.js": ["day.js", "application/javascript"],
-    "/icon.svg": ["icon.svg", "image/svg+xml"], "/title.woff2": ["title.woff2", "font/woff2"],
-    "/text.woff2": ["text.woff2", "font/woff2"], "/api/measured": ["measured.json", "application/json"]};
+    "/icon.svg": ["icon.svg", "image/svg+xml"], "/type.woff2": ["type.woff2", "font/woff2"],
+    "/stage.js": ["stage.js", "application/javascript"], "/api/measured": ["measured.json", "application/json"]};
   const http = createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
@@ -269,30 +269,37 @@ test("the same page displays real saved case evidence and handles interrupted vi
           assert.match(await read("notes"), /Fix 1 did not work/);
           assert.match(await read("frame-3"), /broke here/);
         }
-        if (type === "not_sure") assert.match(await read("no-fix"), /not recorded/);
+        if (type === "not_sure") await until(async () => /not recorded/.test(await read("no-fix")));
       });
     }
 
     await t.test("the desk, the measured answers and the game work before any case runs", async () => {
       await reset();
       const move = hour => tab.evaluate("el('clock').value = " + hour + "; el('clock').dispatchEvent(new Event('input'))");
-      const gone = () => tab.evaluate("document.querySelectorAll('#scene .thing.gone').length");
-      assert.equal(await tab.evaluate("el('desk').dataset.works"), "false");
+      const works = () => tab.evaluate("el('desk').dataset.works");
+      assert.equal(await works(), "false");
       await move(5);
       assert.match(await read("clock-says"), /Still broken/);
-      assert.equal(await gone(), 2);
+      assert.equal(await works(), "false");
       await move(2);
       assert.match(await read("clock-says"), /works at last/);
-      assert.equal(await gone(), 5);
+      assert.equal(await works(), "true");
       await click("keep-today");
-      assert.equal(await gone(), 0);
-      assert.equal(await tab.evaluate("el('desk').dataset.works"), "true");
+      assert.match(await read("clock-says"), /nothing is missing/);
+      assert.equal(await works(), "true");
       await until(async () => await read("try-verdict") === "It took both.");
       assert.match(await read("try-rollback"), /10:00 works too, but you lose/);
+      assert.match(await read("try-copies"), /Now.*works.*broken/s);
+      await click("try-fix");
+      assert.doesNotMatch(await tab.evaluate("el('try-copies').lastElementChild.textContent"), /broken/);
+      assert.match(await read("try-verdict"), /Both replies get through/);
       await tab.evaluate("el('try-day').children[1].click()");
       assert.equal(await read("try-verdict"), "It was your change.");
       for (let i = 0; i < 5; i++) await tab.evaluate("document.querySelector('#game .answer').click(); document.querySelector('#game .primary').click()");
       assert.match(await read("game"), /You got 1 of 5\. The AI got 1\./);
+      assert.equal(await tab.evaluate("document.querySelectorAll('#score .yes').length"), 30);
+      await tab.evaluate("el('case-pick').value = 7; el('case-pick').dispatchEvent(new Event('input'))");
+      assert.match(await read("case-story"), /The AI said “either one alone”/);
       await click("try-live");
       assert.ok(await seen("setup"));
       assert.equal(await tab.evaluate("document.querySelector('[name=day]:checked').value + document.querySelector('[name=choice]:checked').value"), "tuesdaynumber");
@@ -428,8 +435,8 @@ test("static backup replays and opens proof at both widths from its own subfolde
     assert.equal(build.status, 0, build.stderr);
     const assets = {"/project/": ["index.html", "text/html"], "/project/app.css": ["app.css", "text/css"],
       "/project/app.js": ["app.js", "application/javascript"], "/project/icon.svg": ["icon.svg", "image/svg+xml"],
-      "/project/day.js": ["day.js", "application/javascript"], "/project/title.woff2": ["title.woff2", "font/woff2"],
-      "/project/text.woff2": ["text.woff2", "font/woff2"], "/project/api/measured.json": ["api/measured.json", "application/json"],
+      "/project/day.js": ["day.js", "application/javascript"], "/project/type.woff2": ["type.woff2", "font/woff2"],
+      "/project/stage.js": ["stage.js", "application/javascript"], "/project/api/measured.json": ["api/measured.json", "application/json"],
       "/project/api/days.json": ["api/days.json", "application/json"],
       "/project/api/recorded.json": ["api/recorded.json", "application/json"]};
     const http = createServer((request, response) => {

@@ -15,8 +15,8 @@ Allow 2 to 3 minutes for the main live case. The number of live cases is limited
 
 The start page needs no live case:
 
-- Drag the day back and watch what a rollback costs you.
-- Change your side, the service's side or both, and see results we measured earlier.
+- Drag the day back through six sheets of glass, one for each saved copy, and watch what a rollback costs you.
+- Shine yesterday's and today's reply through all six copies. Where the app breaks, the glass cracks. These results were measured earlier.
 - Guess what broke five days, with the same clues we gave an AI.
 
 After a case you can copy a link to it, save a report, or move through the recording with a slider.

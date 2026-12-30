@@ -4,35 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Reopen earlier copies of a computer and find out what broke an app that worked yesterday.">
-  <meta name="theme-color" content="#FFC93C">
+  <meta name="theme-color" content="#F0633A">
   <meta property="og:title" content="It worked yesterday.">
   <meta property="og:description" content="Don't roll back your day. Replay it.">
   <title>It Worked Yesterday</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="preload" href="./title.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./type.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./app.css">
   <script src="./app.js" defer></script>
+  <script src="./stage.js" defer></script>
   <script src="./day.js" defer></script>
 </head>
-<body data-screen="start">
+<body data-screen="start" data-sky="day">
+  <canvas id="stage" aria-hidden="true"></canvas>
   <a class="skip" href="#main">Skip to the case</a>
   <header class="site-header">
-    <button type="button" class="wordmark" id="home">
-      <svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><circle cx="20" cy="20" r="17"/><path d="M20 10v10l-7 5"/><path d="M8 7 6 15l8-1"/></svg>
-      It worked yesterday
-    </button>
-    <nav aria-label="On this page">
-      <a href="#try">Break it yourself</a><a href="#guess">Beat the AI</a><a href="#results">Results</a><a href="#how">How it works</a>
-    </nav>
+    <button type="button" class="wordmark" id="home">It worked yesterday</button>
+    <nav aria-label="On this page"><a href="#try">Replay a day</a><a href="#guess">Beat the AI</a><a href="#results">Results</a><a href="#how">How it works</a></nav>
     <button type="button" id="sound" class="sound" aria-pressed="false">Sound off</button>
     <!-- mode -->
   </header>
   <main id="main">
-    <p id="page-status" class="page-status wrap" role="status" hidden></p>
+    <p id="page-status" class="page-status" role="status" hidden></p>
     <section id="start">
-      <div class="desk" id="desk" data-time="6">
+      <div class="hero" id="desk">
+        <h1 tabindex="-1" data-glass><span>It worked</span> <span>yesterday.</span></h1>
+        <div id="day-slot" class="day-slot" aria-hidden="true"><i class="grab">Drag to go back</i></div>
         <div class="intro">
-          <h1 tabindex="-1">It worked yesterday.</h1>
           <p class="tagline">Going back in time can fix your app. It also throws away your day.</p>
           <div class="actions">
             <button type="button" class="primary" id="begin" disabled>Investigate a broken day</button>
@@ -40,69 +38,77 @@
             <!-- live-version -->
           </div>
         </div>
-        <div id="scene" class="scene" aria-hidden="true"></div>
         <div class="clock">
           <p id="clock-says" class="clock-says" role="status"></p>
+          <button type="button" id="keep-today" class="secondary">Keep today, fix the app</button>
           <div class="dial">
-            <label for="clock">Drag the day back</label>
-            <input id="clock" type="range" min="1" max="6" value="6" step="1" list="hours">
-            <datalist id="hours"></datalist>
+            <label class="sr-only" for="clock">Time of day</label>
+            <input id="clock" type="range" min="1" max="6" value="6" step="1">
             <div id="hours-shown" class="hours" aria-hidden="true"></div>
           </div>
-          <button type="button" id="keep-today" class="keep">Keep today, fix the app</button>
         </div>
       </div>
-      <div id="your-cases" class="your-cases" hidden>
-        <div class="wrap"><h2>Your cases</h2><ul id="case-list"></ul></div>
-      </div>
-      <section id="try" class="band try" aria-labelledby="try-title">
-        <div class="wrap">
-          <h2 id="try-title">Break it yourself</h2>
-          <p class="lead">Change your side, their side or both. These answers were measured earlier, so there is no wait.</p>
-          <div class="bench">
-            <div class="switches">
-              <fieldset><legend>What did you change?</legend><div id="try-day" class="choices"></div></fieldset>
-              <fieldset><legend>What does the outside service send now?</legend><div id="try-reply" class="choices"></div></fieldset>
-            </div>
-            <div class="outcome" aria-live="polite">
-              <div id="try-squares" class="squares"></div>
-              <p id="try-verdict" class="big-answer"></p>
-              <p id="try-why"></p>
-              <p id="try-rollback" class="cost"></p>
-              <button type="button" class="primary" id="try-live">Run this one for real</button>
+      <section id="try" class="act" aria-labelledby="try-title">
+        <div class="act-head">
+          <h2 id="try-title">Shine a reply through the day.</h2>
+          <p class="lead">Six copies of one computer. The app asks an outside service for exchange rates, and each beam is one of its replies. Where the app breaks, the glass cracks.</p>
+          <p class="key"><span class="old">Yesterday's reply</span><span class="new">Today's reply</span></p>
+        </div>
+        <div id="try-slot" class="row-slot" aria-hidden="true"></div>
+        <div id="try-copies" class="copies"></div>
+        <div class="bench">
+          <div class="switches">
+            <fieldset><legend>You changed</legend><div id="try-day" class="choices"></div></fieldset>
+            <fieldset><legend>They now send</legend><div id="try-reply" class="choices"></div></fieldset>
+          </div>
+          <div class="outcome" aria-live="polite">
+            <p id="try-verdict" class="big-answer"></p>
+            <p id="try-why"></p>
+            <p id="try-rollback" class="cost"></p>
+            <div class="actions">
+              <button type="button" class="primary" id="try-fix">Slide in the fix</button>
+              <button type="button" class="secondary" id="try-again">Send both again</button>
+              <button type="button" class="secondary" id="try-live">Run this one for real</button>
             </div>
           </div>
         </div>
+        <p class="small">We measured these results earlier, on one computer with a stand-in for our AI.</p>
       </section>
-      <section id="guess" class="band guess" aria-labelledby="guess-title">
-        <div class="wrap">
-          <h2 id="guess-title">Beat the AI</h2>
+      <section id="guess" class="act" aria-labelledby="guess-title">
+        <div class="act-head">
+          <h2 id="guess-title">Beat the AI.</h2>
           <p class="lead">Five days. You see what changed, and nothing else. An AI got the same clues.</p>
-          <div id="game" class="game"></div>
         </div>
+        <div id="game-slot" class="row-slot low" aria-hidden="true"></div>
+        <div id="game" class="game"></div>
       </section>
-      <section id="results" class="band results" aria-labelledby="results-title">
-        <div class="wrap">
-          <h2 id="results-title">Guessing got one in twenty. Running the copies got all twenty.</h2>
-          <div id="score" class="score"></div>
-          <p class="small">We wrote these 20 cases and ran them on one computer, with a stand-in for our own AI. “AI reading the changes” was one small model with one try per case.</p>
-          <p id="live-record" class="live-record"></p>
+      <section id="results" class="act" aria-labelledby="results-title">
+        <div class="act-head">
+          <h2 id="results-title">Guessing got one in twenty. Replaying got all twenty.</h2>
+          <p class="lead">Each column is one broken day. Move across them to see who got it right.</p>
         </div>
+        <div id="score" class="score"></div>
+        <label class="sr-only" for="case-pick">Case</label>
+        <input id="case-pick" type="range" min="1" max="20" value="2" step="1">
+        <p id="case-story" class="case-story" aria-live="polite"></p>
+        <p class="small">We wrote these 20 cases and ran them on one computer, with a stand-in for our own AI. “AI reading the changes” was one small model with one try per case.</p>
+        <p id="live-record" class="live-record"></p>
       </section>
-      <section id="how" class="band how" aria-labelledby="how-title">
-        <div class="wrap">
-          <h2 id="how-title">How it finds out</h2>
-          <ol class="steps">
-            <li><h3>Reopen</h3><p>Fly.io Sprites keeps a copy of the computer at six points in the day. The agent opens a fresh one for every test.</p></li>
-            <li><h3>Replay</h3><p>Box holds the replies the outside service sent. Each copy runs with its old reply and with today's.</p></li>
-            <li><h3>Compare</h3><p>Old app or today's app, old reply or new reply. Four results show who broke it. Code decides, not the AI.</p></li>
-            <li><h3>Repair</h3><p>An AI on Groq suggests a small fix. It must pass seven checks, and your day's work must still be there.</p></li>
-          </ol>
-          <p class="small">The exchange-rate service is simulated, and Trip Kitty is a demo app. The computers, tests and results are real. It can't investigate your own app yet.</p>
-        </div>
+      <section id="how" class="act how" aria-labelledby="how-title">
+        <h2 id="how-title">What really happens.</h2>
+        <ol class="steps">
+          <li><h3>Reopen</h3><p>Fly.io Sprites keeps a copy of the computer at six points in the day. The agent opens a fresh one for every test.</p></li>
+          <li><h3>Replay</h3><p>Box holds the replies the outside service sent. Each copy runs with its old reply and with today's.</p></li>
+          <li><h3>Compare</h3><p>Old app or today's app, old reply or new reply. Four results show who broke it. Code decides, not the AI.</p></li>
+          <li><h3>Repair</h3><p>An AI on Groq suggests a small fix. It must pass seven checks, and your day's work must still be there.</p></li>
+        </ol>
+        <p class="small">The exchange-rate service is simulated, and Trip Kitty is a demo app. The computers, tests and results are real. It can't investigate your own app yet.</p>
+        <div class="actions"><button type="button" class="primary" id="begin-again">Investigate a broken day</button></div>
+        <div id="your-cases" class="your-cases" hidden><h3>Your cases</h3><ul id="case-list"></ul></div>
       </section>
     </section>
     <section id="setup" class="wrap" hidden>
+      <div id="setup-slot" class="setup-slot" aria-hidden="true"></div>
       <h1 tabindex="-1">Break the app. The agent has to work out how.</h1>
       <form id="case-form">
         <fieldset><legend>Pick a day</legend><div id="day-options" class="day-options"></div></fieldset>
@@ -165,6 +171,7 @@
         <h2>Six copies of your computer</h2>
         <p id="film-hint" class="film-hint">Scroll sideways to see all six.</p>
         <div id="film-scroll" class="film-scroll" tabindex="0" role="region" aria-label="Checkpoint film strip" aria-describedby="film-hint">
+          <div id="case-slot" class="case-slot" aria-hidden="true"></div>
           <table id="film" class="film"><caption class="sr-only">Checkpoint results across two reply lanes</caption>
             <thead id="film-times"></thead><tbody id="film-lanes"></tbody>
           </table>
@@ -181,7 +188,7 @@
               <tr id="fixed-row"><th scope="row">Today + fix <span id="fixed-label">waiting</span></th><td id="e"></td><td id="f"></td></tr>
             </tbody>
           </table>
-          <header id="short-answer" hidden><div id="answer-cat" class="answer-cat" aria-hidden="true"></div><h1 id="verdict" tabindex="-1"></h1><p id="verdict-detail"></p><p id="your-guess" class="your-guess" hidden></p></header>
+          <header id="short-answer" hidden><h1 id="verdict" tabindex="-1"></h1><p id="verdict-detail"></p><p id="your-guess" class="your-guess" hidden></p></header>
         </div>
         <aside id="notebook" class="notebook"><h2>Notebook</h2><ol id="notes"></ol></aside>
       </div>
@@ -230,6 +237,6 @@
     <header><h2 id="recording-title">Choose a recorded case</h2><form method="dialog"><button class="secondary">Close</button></form></header>
     <div id="recording-options"></div>
   </dialog>
-  <footer><div class="wrap"><p>Don't roll back your day. Replay it.</p><p class="small">Built on Fly.io Sprites. Box stores the recordings. Groq picks the test and suggests the fix. Code decides every result.</p></div></footer>
+  <footer><div><p>Don't roll back your day. Replay it.</p><p class="small">Built on Fly.io Sprites. Box stores the recordings. Groq picks the test and suggests the fix. Code decides every result.</p></div></footer>
 </body>
 </html>

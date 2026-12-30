@@ -21,7 +21,7 @@ APPLICABLE = re.compile(r"\b(?:settl\w*|owe\w*|balance\w*|split\w*)\b", re.I)
 ASSETS = Path(__file__).parent
 COOKIE = "iwy_visitor"
 STATIC = {"app.css": "text/css", "app.js": "application/javascript", "day.js": "application/javascript",
-          "icon.svg": "image/svg+xml", "title.woff2": "font/woff2", "text.woff2": "font/woff2"}
+          "stage.js": "application/javascript", "icon.svg": "image/svg+xml", "type.woff2": "font/woff2"}
 HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; "
