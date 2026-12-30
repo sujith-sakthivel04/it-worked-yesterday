@@ -5,39 +5,92 @@
 const stage = (() => {
   const canvas = document.getElementById("stage");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  const quiet = {ready: false, scene() {}, hour() {}, lanes() {}, fix() {}, open() {}, focus() {}, turn() { return 0; }, peek() {}, loupe() {}, photo() { return false; }};
+  const quiet = {ready: false, scene() {}, hour() {}, lanes() {}, fix() {}, open() {}, focus() {}, turn() { return 0; }, peek() {}, mood() {}, loupe() {}, photo() { return false; }};
   let gl;
   try { gl = canvas.getContext("webgl2", {antialias: false, depth: false, alpha: false, powerPreference: "high-performance"}); } catch { /* The page works without it. */ }
   if (!gl) { canvas.hidden = true; return quiet; }
 
-  /* Skies: top, middle, bottom, light position and light colour */
+  /* Moods: top, middle, bottom, light position, light colour, ink colour, then how much sea, curtain and streak.
+     The first six are the hours of the day. The rest belong to one chapter each. */
   const rgb = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255);
   const skies = [
-    ["#BFD9E6", "#F3E3B5", "#FFF1CF", .18, .30, "#FFFBE8"], ["#9CCBE8", "#D6E9EC", "#FFF0C4", .30, .55, "#FFFDF0"],
-    ["#6DB6EA", "#A9D6EF", "#E6F0E4", .45, .78, "#FFFFFF"], ["#58A6E6", "#9CCBEA", "#F0E7CB", .60, .80, "#FFFFFF"],
-    ["#7FB1D6", "#F2C98A", "#FFB65C", .76, .52, "#FFF3C9"], ["#F0633A", "#FF8A3D", "#FFC25E", .86, .20, "#FFE9A8"],
-    ["#150809", "#2B0D0D", "#6B1B0F", .74, -.10, "#A83A1A"]
-  ].map(row => [...rgb(row[0]), ...rgb(row[1]), ...rgb(row[2]), row[3], row[4], ...rgb(row[5])]);
+    ["#8FB7E8", "#F6C6D9", "#FFE9C2", .18, .36, "#FFF6E0", "#C8A6FF", 1, 0, 0], ["#7CC6F2", "#C9EBDD", "#FFF0B8", .30, .55, "#FFFDF0", "#6FE0C0", 1, 0, 0],
+    ["#4AA3F0", "#8AD4F5", "#E4F7D8", .45, .78, "#FFFFFF", "#53F0D8", 1, 0, 0], ["#3D93EA", "#7CD0E0", "#FFE9A3", .60, .80, "#FFFFFF", "#FFDD55", 1, 0, 0],
+    ["#7FA6E0", "#F7B98F", "#FFB347", .76, .52, "#FFF3C9", "#FF6FA0", 1, 0, 0], ["#EE5148", "#FF7F3A", "#FFC94F", .86, .30, "#FFE9A8", "#FF4F9A", 1, 0, 0],
+    ["#0E0B2E", "#24124F", "#6A1F4E", .78, .02, "#D9563A", "#FF6A3D", 0, .5, 0], ["#04161B", "#06343A", "#0A5A4C", .3, 1.05, "#2FA98A", "#58FFB0", 0, 1, 0],
+    ["#FFB3C7", "#FFA68A", "#FFE08A", .2, .75, "#FFF4D8", "#B388FF", 0, 0, 0], ["#060B26", "#0B1B52", "#17348C", .5, .5, "#4D7FE0", "#FFB347", 0, 0, 1],
+    ["#BFF2D0", "#E2F59A", "#FFF2A8", .8, .85, "#FFFFFF", "#3FCFC8", 0, 0, 0], ["#1C0624", "#430C48", "#8C1950", .15, .05, "#D9483F", "#FFB03A", 0, .35, .25],
+    ["#150809", "#2B0D0D", "#6B1B0F", .74, -.10, "#A83A1A", "#FF7A35", 0, .25, 0]
+  ].map(row => [...rgb(row[0]), ...rgb(row[1]), ...rgb(row[2]), row[3], row[4], ...rgb(row[5]), ...rgb(row[6]), row[7], row[8], row[9]]);
 
   const common = `#version 300 es
   precision highp float;
   float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }`;
 
   const programs = {
+    /* The sky is painted small and soft. Two moods can be on it at once while one pours over the other. */
     sky: make(`#version 300 es
       in vec2 at; out vec2 uv; void main(){ uv=at*.5+.5; gl_Position=vec4(at,0.,1.); }`, common + `
-      in vec2 uv; out vec4 color; uniform float sky[14]; uniform float ratio,time,ink; uniform sampler2D words; uniform vec4 place;
-      float wave(vec2 p){ return sin(p.x*1.7+time*.05)*sin(p.y*2.3-time*.07+p.x)*.5+.5; }
+      in vec2 uv; out vec4 color; uniform float before[20],after[20]; uniform float ratio,time,pour,from; uniform sampler2D flow;
+      float value(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y); }
+      float cloud(vec2 p){ return value(p)*.55+value(p*2.03+7.1)*.29+value(p*4.1+3.7)*.16; }
+      vec3 paintSky(float m[20],vec3 push,vec2 warp,float n,float fold){
+        vec3 a=vec3(m[0],m[1],m[2]),b=vec3(m[3],m[4],m[5]),c=vec3(m[6],m[7],m[8]),l=vec3(m[11],m[12],m[13]),k=vec3(m[14],m[15],m[16]);
+        float y=uv.y+(n-.5)*.42+push.y*.12;
+        vec3 s=mix(c,b,smoothstep(.02,.5,y)); s=mix(s,a,smoothstep(.45,1.02,y));
+        // Silk folds carry the accent colour through the sky.
+        s=mix(s,k,.46*fold*smoothstep(.35,.85,warp.y)); s=mix(s,l,.20*pow(1.-abs(fold*2.-1.),6.)*smoothstep(.4,.8,warp.x));
+        vec2 d=(uv-vec2(m[9],m[10]))*vec2(ratio,1.)+push.xy*.08; float r2=length(d);
+        s=mix(s,l,.55*exp(-r2*r2*8.)); s+=l*.08*exp(-r2*1.8);
+        if(m[17]>.01){ // A sea under the light.
+          float shore=.30-uv.y; if(shore>0.){ float far=1./(shore+.035); vec2 w=vec2((uv.x-m[9])*ratio*far*.9,far*2.2+time*.5)+push.xy*3.;
+            float wave=value(w*vec2(1.,3.))*.6+value(w*vec2(2.3,7.)+time*.4)*.4;
+            float path=exp(-pow((uv.x-m[9])*ratio*(1.6+shore*1.5),2.)*2.2);
+            s=mix(s,mix(mix(a,b,.45),l,smoothstep(.50,.78,wave)*(.25+.75*path)),m[17]*.42*smoothstep(0.,.03,shore)*smoothstep(.36,.12,shore)); } }
+        if(m[18]>.01){ // Curtains of light.
+          float x=uv.x*ratio*1.3+warp.x*1.5+push.x*.6, lift=uv.y-.42-.22*value(vec2(x*1.1,time*.07));
+          float ray=.55+.45*value(vec2(x*13.,time*.35)), veil=smoothstep(0.,.05,lift)*exp(-lift*4.2)*ray*smoothstep(.3,.75,value(vec2(x*1.7-time*.05,2.)));
+          s+=mix(k,l,smoothstep(0.,.35,lift))*veil*m[18]*.42; }
+        if(m[19]>.01){ // Time rushing past.
+          vec2 o=(uv-vec2(.62,.62))*vec2(ratio,1.)+push.xy*.1; float turn=atan(o.y,o.x)*28., id=floor(turn), run=fract(hash(vec2(id,3.))+log(length(o)+.02)*.5-time*(.05+.09*hash(vec2(id,9.))));
+          float line=smoothstep(.5,.1,abs(fract(turn)-.5))*smoothstep(.75,1.,run)*step(.45,hash(vec2(id,5.)))*smoothstep(.12,.7,length(o));
+          s+=mix(l,k,step(.75,hash(vec2(id,1.))))*line*.55*m[19]; }
+        return mix(s,mix(k,l,push.z*.3),clamp(push.z*1.25,0.,1.)*.72); }
       void main(){
-        vec3 a=vec3(sky[0],sky[1],sky[2]),b=vec3(sky[3],sky[4],sky[5]),c=vec3(sky[6],sky[7],sky[8]),l=vec3(sky[11],sky[12],sky[13]);
-        float y=uv.y+(wave(uv*vec2(1.5,2.))-.5)*.16;
-        vec3 s=mix(c,b,smoothstep(0.,.52,y)); s=mix(s,a,smoothstep(.42,1.05,y));
-        vec2 d=(uv-vec2(sky[9],sky[10]))*vec2(ratio,1.); float r=length(d);
-        s=mix(s,l,.62*exp(-r*r*7.)); s+=l*.10*exp(-r*1.7);
-        vec2 w=(uv-place.xy)/place.zw;
-        if(ink>0.&&w.x>0.&&w.y>0.&&w.x<1.&&w.y<1.){ float t=texture(words,vec2(w.x,1.-w.y)).a; s=mix(s,vec3(.086,.035,.02),t*ink); }
-        s+=(hash(gl_FragCoord.xy+fract(time))-.5)/90.;
+        vec3 push=texture(flow,uv).xyz; vec2 p=(uv-.5)*vec2(ratio,1.)-push.xy*.22; float t=time*.045;
+        vec2 warp=vec2(cloud(p*1.5+vec2(t,-t)),cloud(p*1.5+vec2(5.2-t,1.3+t*.7)));
+        float n=cloud(p*1.3+warp*1.9+t*.5), fold=sin((p.x*.8+p.y*1.5+warp.x*2.4+n*1.6)*4.2+t*2.)*.5+.5;
+        vec3 s=paintSky(after,push,warp,n,fold);
+        if(pour<1.){ float edge=pour*1.75-(from>0.?uv.y:1.-uv.y)-(n-.2)*.75, wet=smoothstep(0.,.05,edge);
+          s=mix(paintSky(before,push,warp,n,fold),s,wet); s+=vec3(after[11],after[12],after[13])*.35*exp(-edge*edge*500.); }
         color=vec4(s,1.); }`),
+    /* A small map of where the air is moving. The pointer, the scroll and every press stir it. */
+    flow: make(`#version 300 es
+      in vec2 at; out vec2 uv; void main(){ uv=at*.5+.5; gl_Position=vec4(at,0.,1.); }`, common + `
+      in vec2 uv; out vec4 color; uniform sampler2D flow; uniform vec4 stir; uniform vec2 was; uniform vec3 press; uniform float ratio,gap,rush;
+      void main(){ vec3 v=texture(flow,uv).xyz; v=texture(flow,uv-v.xy*vec2(1./ratio,1.)*gap*.9).xyz;
+        v=v*.985+(texture(flow,uv+vec2(.012,0)).xyz+texture(flow,uv-vec2(.012,0)).xyz+texture(flow,uv+vec2(0,.02)).xyz+texture(flow,uv-vec2(0,.02)).xyz-4.*v)*.035;
+        v*=exp(-gap*vec3(.8,.8,.55));
+        vec2 d=(uv-stir.xy)*vec2(ratio,1.), l=(was-stir.xy)*vec2(ratio,1.); d-=l*clamp(dot(d,l)/max(dot(l,l),1e-6),0.,1.); float near=exp(-dot(d,d)*150.); v.xy+=stir.zw*near; v.z+=min(length(stir.zw)*3.,.4)*near;
+        vec2 e=(uv-press.xy)*vec2(ratio,1.); float hit=exp(-dot(e,e)*26.)*press.z; v.xy+=normalize(e+1e-4)*hit*.5; v.z+=hit*.5;
+        v.y+=rush*(.6+.4*sin(uv.x*17.)); color=vec4(clamp(v,vec3(-1.5,-1.5,0.),vec3(1.5,1.5,1.)),1.); }`),
+    back: make(`#version 300 es
+      in vec2 at; out vec2 uv; void main(){ uv=at*.5+.5; gl_Position=vec4(at,0.,1.); }`, common + `
+      in vec2 uv; out vec4 color; uniform sampler2D air,words; uniform vec4 place; uniform float ink,time;
+      void main(){ vec3 s=texture(air,uv).rgb; vec2 w=(uv-place.xy)/place.zw;
+        if(ink>0.&&w.x>0.&&w.y>0.&&w.x<1.&&w.y<1.) s=mix(s,vec3(.086,.035,.02),texture(words,vec2(w.x,1.-w.y)).a*ink);
+        s+=(hash(gl_FragCoord.xy+fract(time))-.5)/70.; color=vec4(s,1.); }`),
+    /* Pieces of the replies themselves drift past, and the moving air carries them. */
+    bits: make(`#version 300 es
+      in vec4 spot; uniform sampler2D flow; uniform float drift,ratio,unit; uniform vec2 pixels; out float shown; out vec2 mark; flat out float sign_; flat out float lane;
+      void main(){ float deep=.25+.75*spot.z*spot.z; vec2 p=vec2(fract(spot.x+drift*(.010+.03*deep)*(fract(spot.w*7.)>.5?1.:-1.))*1.16-.08,spot.y);
+        p.y+=sin(p.x*7.+spot.w*40.+drift*.12)*.025; vec3 v=textureLod(flow,p,0.).xyz; p+=v.xy*vec2(1./ratio,1.)*.16*deep;
+        mark=vec2(gl_VertexID%2,gl_VertexID/2); vec2 size=(44.+84.*deep)*unit/pixels*vec2(1.,.3); gl_Position=vec4((p+(mark-.5)*size)*2.-1.,0.,1.); mark.y=.65-mark.y*.3; lane=fract(spot.w*7.); sign_=floor(fract(spot.w*13.7)*8.)+(lane>.5?8.:0.);
+        shown=(.12+.26*deep)*(1.+min(v.z*2.5,1.8))*smoothstep(-.06,.04,p.x)*smoothstep(1.06,.96,p.x); }`, common + `
+      in float shown; in vec2 mark; flat in float sign_; flat in float lane; out vec4 color; uniform sampler2D signs,words; uniform vec3 light,ink; uniform vec4 place; uniform vec2 pixels; uniform float hide,power;
+      void main(){ vec2 g=vec2(mod(sign_,4.),floor(sign_/4.)); float a=texture(signs,(g+mark)/4.).a*shown*power; if(a<.01) discard;
+        vec2 w=(gl_FragCoord.xy/pixels-place.xy)/place.zw; if(hide>0.&&w.x>0.&&w.y>0.&&w.x<1.&&w.y<1.) a*=1.-texture(words,vec2(w.x,1.-w.y)).a*hide;
+        color=vec4(mix(light,ink,step(.5,lane)*.7)*a,a); }`),
     glass: make(common + `
       in vec3 spot; in vec2 uv; in vec2 heart; in vec3 normal; in vec2 kind;
       uniform mat4 view,model; uniform float burst; uniform vec2 hit; uniform vec2 size;
@@ -69,26 +122,39 @@ const stage = (() => {
         else c=mix(c,mix(high,vec3(1.),.6),edge>2.5?.5:.30);
         c+=light*lit*(.10*(1.-plain)+.03+.7*smoothstep(.02,0.,e));
         color=vec4(mix(texture(behind,at).rgb,c,fade),1.); }`),
+    /* Controls: a box of glass, a drop that melts into it, liquid inside, and cracks that heal. */
     lens: make(`#version 300 es
-      in vec2 at; uniform vec4 box; uniform vec2 pixels; out vec2 spot;
-      void main(){ spot=at*(box.zw+2.); vec2 p=box.xy+spot; gl_Position=vec4(p/pixels*2.-1.,0.,1.); }`, common + `
-      in vec2 spot; out vec4 color; uniform sampler2D behind; uniform vec4 box; uniform vec2 pixels,point,press; uniform vec3 tone,light;
-      uniform float corner,solid,hover,age,unit,zoom;
+      in vec2 at; uniform vec4 box; uniform vec2 pixels; uniform float spare; out vec2 spot;
+      void main(){ spot=at*(box.zw+2.+spare); vec2 p=box.xy+spot; gl_Position=vec4(p/pixels*2.-1.,0.,1.); }`, common + `
+      in vec2 spot; out vec4 color; uniform sampler2D behind; uniform vec4 box; uniform vec2 pixels,point,press; uniform vec3 tone,light,drop;
+      uniform float corner,fill,tilt,stirred,hover,age,unit,zoom,time;
+      float shape(vec2 p){ vec2 q=abs(p)-box.zw+corner; float d=length(max(q,0.))+min(max(q.x,q.y),0.)-corner;
+        if(drop.z>.5){ float e=length(p-drop.xy)-drop.z,k=30.*unit,h=max(k-abs(d-e),0.)/k; d=min(d,e)-h*h*k*.25; } return d; }
+      float slipLevel(float f){ return f*14.*unit; }
       void main(){
-        vec2 q=abs(spot)-box.zw+corner; float sd=length(max(q,0.))+min(max(q.x,q.y),0.)-corner;
-        float a=smoothstep(.7,-.7,sd); if(a<=0.) discard;
-        vec2 n=q.x>0.&&q.y>0.?normalize(q):(q.x>q.y?vec2(1.,0.):vec2(0.,1.)); n*=sign(spot);
+        float sd=shape(spot), a=smoothstep(.7,-.7,sd); if(a<=0.) discard;
+        vec2 n=normalize(vec2(shape(spot+vec2(1.5,0.))-shape(spot-vec2(1.5,0.)),shape(spot+vec2(0.,1.5))-shape(spot-vec2(0.,1.5)))+1e-5);
         float wide=min(15.*unit,min(box.z,box.w)*.8), t=clamp(1.+sd/wide,0.,1.);
         vec2 frag=box.xy+spot, bend=n*t*t*(26.+hover*12.)*unit;
-        vec2 away=frag-press; float far=length(away), ring=far-age*620.*unit;
+        vec2 away=frag-press; float far=length(away), ring=far-age*620.*unit, crack=0., facet=0.;
         bend+=away/max(far,1.)*sin(ring/(9.*unit))*exp(-abs(ring)/(34.*unit))*exp(-age*3.2)*12.*unit;
+        if(age<1.9){ // Pieces are smaller near the press. They slip, then close from the outside in.
+          // Long shards run out from the press, crossed by a few rings.
+          float lg=far/unit; vec2 g=vec2(atan(away.y,away.x)*1.75070,log2(lg/16.+1.)*1.15), cell=floor(g), part=fract(g), mine=vec2(0.); float one=9.,two=9.;
+          for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 o=vec2(x,y),id=cell+o; id.x=mod(id.x+22.,11.); vec2 c=o+.12+.76*vec2(hash(id+.37),hash(id+4.1))-part; float d=dot(c,c); if(d<one){ two=one; one=d; mine=id; } else if(d<two) two=d; }
+          float live=smoothstep(1.9,.15,age+lg*.0016)*smoothstep(0.,.03,age-lg*.0004); vec2 slip=vec2(hash(mine+1.7),hash(mine+8.3))-.5;
+          bend+=slip*30.*unit*live; facet=(slip.x+slip.y)*live; crack=smoothstep(1.6*unit/max(far,6.*unit)+.022,0.,sqrt(two)-sqrt(one))*live; }
         vec2 base=frag-spot*zoom;
         vec3 c=vec3(texture(behind,(base-bend*.86)/pixels).r,texture(behind,(base-bend)/pixels).g,texture(behind,(base-bend*1.16)/pixels).b);
-        c*=1.-.13*t*t*(1.-solid); c=mix(c,light,.05+.07*hover); c=mix(c,tone,solid*(1.-.30*t*t));
+        float wave=(sin(spot.x/(17.*unit)+time*5.2)*2.6+sin(spot.x/(29.*unit)-time*3.7)*2.2)*unit*stirred+tilt*spot.x+slipLevel(facet);
+        float top=-box.w+2.*box.w*fill*1.06-spot.y+wave, wet=fill>.995&&stirred<.02?1.:smoothstep(-1.*unit,1.*unit,top)*step(.004,fill);
+        c*=1.-.13*t*t*(1.-wet); c=mix(c,light,.05+.07*hover); c=mix(c,tone,wet*(.93-.30*t*t));
+        c+=light*exp(-abs(top)/(1.6*unit))*.5*step(.004,fill)*(1.-step(.995,fill)*step(stirred,.02));
         float near=exp(-dot(frag-point,frag-point)/(15000.*unit*unit));
         float key=pow(max(dot(n,normalize(vec2(-.5,.86))),0.),2.)+.55*pow(max(dot(n,normalize(vec2(.6,-.8))),0.),3.);
         float rim=smoothstep(2.6*unit,0.,-sd);
-        c+=light*(rim*(.22+.55*key+1.3*near)+t*t*.13*key+near*.07*(1.-solid)+exp(-abs(ring)/(22.*unit))*exp(-age*4.)*.35);
+        c+=light*(rim*(.22+.55*key+1.3*near)+t*t*.13*key+near*.07*(1.-wet)+exp(-abs(ring)/(22.*unit))*exp(-age*4.)*.35+facet*.22);
+        c=mix(c,mix(light,vec3(1.),.4),crack*.75);
         color=vec4(c*a,a); }`),
     beam: make(`#version 300 es
       in vec4 spot; out vec2 uv; void main(){ uv=spot.zw; gl_Position=vec4(spot.xy,0.,1.); }`, common + `
@@ -187,6 +253,22 @@ const stage = (() => {
     if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
   }
   const behind = texture(false), words = texture(false);
+  /* Air: two small maps that take turns, and a half-size painting of the sky. */
+  const canFlow = gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float");
+  const target = (wide, high, format, kind) => {
+    const image = texture(false), frame = gl.createFramebuffer();
+    gl.texImage2D(gl.TEXTURE_2D, 0, format, wide, high, 0, gl.RGBA, kind, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, image, 0);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return {image, frame, wide, high};
+  };
+  let airs = [0, 1].map(() => canFlow ? target(128, 72, gl.RGBA16F, gl.HALF_FLOAT) : target(1, 1, gl.RGBA8, gl.UNSIGNED_BYTE));
+  const painting = target(480, 270, gl.RGBA8, gl.UNSIGNED_BYTE);
+  const bits = array(new Float32Array(Array.from({length: 120 * 4}, random)), [4]);
+  gl.vertexAttribDivisor(0, 1);
+  const signs = texture(true);
   // The scene is drawn smooth-edged off screen. Only the part a sheet covers is copied for it to bend.
   const scene = gl.createFramebuffer(), flat = gl.createFramebuffer(), paintBuffer = gl.createRenderbuffer(), depthBuffer = gl.createRenderbuffer();
   function capture(x0, y0, x1, y1) {
@@ -247,8 +329,8 @@ const stage = (() => {
     screen: texture(true), key: ""}));
   const beams = Array.from({length: 6}, () => [{result: null, at: 0, wait: 0}, {result: null, at: 0, wait: 0}]);
   const pointer = {x: 0, y: 0, sx: 0, sy: 0};
-  let scenes = [], hour = 6, shownHour = 6, mended = false, opened = 0, focused = 0, spin = -.78, peeked = null, clear = 1, lensTime = 0, lenses = [];
-  let sky = [...skies[5]], ratio = 1, width = 0, height = 0, density = 1, level = 0, slow = 0, quick = 0, climbs = 0, last = 0, drawn = 0, started = 0, stirred = 0, resting = false, skipped = false, clock = 0, asleep = true, heading, headingKey = "", wordsSize = [1, 1];
+  let scenes = [], hour = 6, shownHour = 6, mended = false, opened = 0, focused = 0, spin = -.78, peeked = null, mood = null, before = skies[5], after = skies[5], pour = 1, from = 1, toned = 6, drift = 0, seenScroll = scrollY, rush = 0, stir = [.5, .5, 0, 0], was = [.5, .5], press = [0, 0, 0], clear = 1, loose = 1, lensTime = 0, lenses = [];
+  let sky = [...skies[5]], ratio = 1, width = 0, height = 0, density = 1, level = 0, slow = 0, quick = 0, climbs = 0, last = 0, drawn = 0, started = 0, stirred = 0, resting = false, skipped = false, clock = 0, asleep = true, heading, headingKey = "", wordsSize = [1, 1], headingPlace = [0, 0, 1, 1];
   let fontsReady = false, current = null;
 
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -400,7 +482,7 @@ const stage = (() => {
     }
     // Whole device pixels keep the letters sharp.
     const w = wordsSize[0] / canvas.width, h = wordsSize[1] / canvas.height;
-    gl.uniform4f(programs.sky.at.place, left / canvas.width, 1 - top / canvas.height - h, w, h);
+    headingPlace = [left / canvas.width, 1 - top / canvas.height - h, w, h];
     return 1;
   }
 
@@ -477,12 +559,24 @@ const stage = (() => {
     const next = pickScene();
     const jumped = next && next !== current;
     current = next || current;
-    const light = peeked ?? (next ? next.sky === "day" ? shownHour : typeof next.sky === "function" ? next.sky() : next.sky : 7);
-    const low = Math.min(6, Math.floor(light)), mix = light - low;
-    const aim = skies[low - 1].map((value, index) => lerp(value, skies[low][index], mix));
-    stage.light = light;
+    const light = peeked ?? mood ?? shownHour, low = Math.min(skies.length, Math.floor(light)), mix = light - low;
+    const aim = mix ? skies[low - 1].map((value, index) => lerp(value, skies[low][index], mix)) : skies[low - 1];
+    if (light !== toned && (light > 6 || toned > 6 || Math.abs(light - toned) > 1.2)) {
+      // A new chapter pours over the old one from the side you are coming from.
+      before = pour > .5 ? after : before;
+      pour = calm ? 1 : 0;
+      from = peeked === null && scrollY < seenScroll ? -1 : 1;
+    }
+    toned = light;
+    after = aim;
+    pour = Math.min(1, pour + gap / 1.15);
+    rush = lerp(rush, Math.max(-1, Math.min(1, (scrollY - seenScroll) / height * 6)), soft(9));
+    seenScroll = scrollY;
+    drift += gap * (1 + Math.abs(rush) * 9);
+    loose = lerp(loose, light === skies.length ? 0 : 1, soft(4));
     clear = lerp(clear, peeked === null ? 1 : 0, soft(9));
     sky = sky.map((value, index) => lerp(value, aim[index], soft(3.2)));
+    if (!calm) blow(gap);
 
     if (next?.layout === "row") for (const pair of beams) for (const beam of pair) {
       if (!beam.result) continue;
@@ -515,22 +609,93 @@ const stage = (() => {
     requestAnimationFrame(frame);
   }
 
-  function draw(item) {
-    const {eye, view} = camera();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    let use = programs.sky;
+  // Move the air on by one step.
+  function blow(gap) {
+    if (!canFlow) return;
+    const [old, next] = airs, use = programs.flow;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, next.frame);
+    gl.viewport(0, 0, next.wide, next.high);
     gl.useProgram(use.program);
     gl.activeTexture(gl.TEXTURE0);
-    const ink = drawHeading();
-    gl.bindTexture(gl.TEXTURE_2D, words);
-    gl.uniform1i(use.at.words, 0);
-    gl.uniform1fv(use.at.sky, sky);
+    gl.bindTexture(gl.TEXTURE_2D, old.image);
+    gl.uniform1i(use.at.flow, 0);
+    gl.uniform4fv(use.at.stir, stir);
+    gl.uniform2fv(use.at.was, was);
+    was = [stir[0], stir[1]];
+    gl.uniform3fv(use.at.press, press);
     gl.uniform1f(use.at.ratio, ratio);
-    gl.uniform1f(use.at.time, still.matches ? 1 : clock);
-    gl.uniform1f(use.at.ink, ink * clear);
+    gl.uniform1f(use.at.gap, gap);
+    gl.uniform1f(use.at.rush, rush * gap * 1.6);
     gl.bindVertexArray(screenQuad.vao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    airs = [next, old];
+    stir[2] *= .5; stir[3] *= .5; press[2] = 0;
+  }
+
+  function drawSky() {
+    const time = still.matches ? 20 : clock;
+    gl.activeTexture(gl.TEXTURE0);
+    const ink = drawHeading() * clear, place = headingPlace;
+    let use = programs.sky;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, painting.frame);
+    gl.viewport(0, 0, painting.wide, painting.high);
+    gl.useProgram(use.program);
+    gl.bindTexture(gl.TEXTURE_2D, airs[0].image);
+    gl.uniform1i(use.at.flow, 0);
+    gl.uniform1fv(use.at.before, before);
+    gl.uniform1fv(use.at.after, after);
+    gl.uniform1f(use.at.ratio, ratio);
+    gl.uniform1f(use.at.time, time);
+    gl.uniform1f(use.at.pour, pour);
+    gl.uniform1f(use.at.from, from);
+    gl.bindVertexArray(screenQuad.vao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    use = programs.back;
+    gl.useProgram(use.program);
+    gl.bindTexture(gl.TEXTURE_2D, painting.image);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, words);
+    gl.uniform1i(use.at.air, 0);
+    gl.uniform1i(use.at.words, 1);
+    gl.uniform4fv(use.at.place, place);
+    gl.uniform1f(use.at.ink, ink);
+    gl.uniform1f(use.at.time, time);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    if (!fontsReady) { gl.activeTexture(gl.TEXTURE0); return; }
+    use = programs.bits;
+    gl.useProgram(use.program);
+    gl.uniform1i(use.at.words, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, airs[0].image);
+    gl.uniform1i(use.at.flow, 2);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, signs);
+    gl.uniform1i(use.at.signs, 0);
+    gl.uniform1f(use.at.drift, drift);
+    gl.uniform1f(use.at.ratio, ratio);
+    gl.uniform1f(use.at.unit, density);
+    gl.uniform1f(use.at.hide, ink);
+    // Loose values stay out of a real case, where they could be read as results.
+    gl.uniform1f(use.at.power, (width < 700 ? .7 : 1) * loose);
+    gl.uniform4fv(use.at.place, place);
+    gl.uniform2f(use.at.pixels, canvas.width, canvas.height);
+    gl.uniform3f(use.at.light, lerp(sky[11], 1, .3), lerp(sky[12], 1, .3), lerp(sky[13], 1, .3));
+    gl.uniform3f(use.at.ink, sky[14], sky[15], sky[16]);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(bits.vao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, width < 700 ? 28 : level > 1 ? 50 : 120);
+    gl.disable(gl.BLEND);
+  }
+
+  function draw(item) {
+    const {eye, view} = camera();
+    drawSky();
+    let use;
     const row = item?.layout === "row" && peeked === null, step = row ? item.step || placeOf(item.element).w / 6 : 1;
     const across = panes[3].ry > .3 && item?.layout !== "stack" && peeked === null;
     const order = [...panes].filter(pane => pane.fade > .01).sort((a, b) => across ? a.x - b.x : a.z - b.z);
@@ -607,11 +772,17 @@ const stage = (() => {
         gl.uniform2f(use.at.point, (pointer.x + 1) / 2 * canvas.width, (pointer.y + 1) / 2 * canvas.height);
         gl.uniform3f(use.at.light, lerp(sky[11], 1, .55), lerp(sky[12], 1, .55), lerp(sky[13], 1, .55));
         gl.uniform1f(use.at.unit, density);
+        gl.uniform1f(use.at.time, clock);
         gl.uniform1i(use.at.behind, 0);
       }
       gl.uniform4f(use.at.box, (box.left + box.width / 2) * density, canvas.height - (box.top + box.height / 2) * density, box.width / 2 * density, box.height / 2 * density);
       gl.uniform1f(use.at.corner, Math.min(corner, box.height / 2, box.width / 2) * density);
-      gl.uniform1f(use.at.solid, state.solid * .9);
+      const melt = state.drop > .5;
+      gl.uniform1f(use.at.fill, state.fill);
+      gl.uniform1f(use.at.tilt, state.tilt || 0);
+      gl.uniform1f(use.at.stirred, state.stirred || 0);
+      gl.uniform1f(use.at.spare, melt ? 90 * density : 0);
+      gl.uniform3f(use.at.drop, (drop.x - box.left - box.width / 2) * density, (box.top + box.height / 2 - drop.y) * density, melt ? state.drop * density : 0);
       gl.uniform1f(use.at.hover, state.hover);
       gl.uniform1f(use.at.zoom, state.zoom || 0);
       gl.uniform1f(use.at.age, state.pressed === undefined ? 9 : clock - state.pressed);
@@ -619,23 +790,45 @@ const stage = (() => {
       gl.uniform3fv(use.at.tone, tone);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };
+    const quick = still.matches ? 1 : 1 - Math.exp(-gap * 11);
+    drop.x = lerp(drop.x, drop.tx, quick); drop.y = lerp(drop.y, drop.ty, quick);
+    // The nearest control pulls a drop of glass out towards the pointer.
+    let nearest = null, reach = 78;
+    const seen = [];
     for (const item of lenses) {
       const box = item.getBoundingClientRect();
       if (!box.width || box.bottom < 0 || box.top > height || box.right < 0 || box.left > width) continue;
+      seen.push([item, box]);
+      if (!drop.on || still.matches || item.id === "menu-lens" || item.id === "tour") continue;
+      const away = Math.hypot(Math.max(box.left - drop.tx, 0, drop.tx - box.right), Math.max(box.top - drop.ty, 0, drop.ty - box.bottom));
+      if (away < reach) { reach = away; nearest = item; }
+    }
+    for (const [item, box] of seen) {
       let state = lensState.get(item);
-      if (!state) lensState.set(item, state = {solid: 0, hover: 0});
-      const full = item.matches('.primary, .right, [aria-pressed="true"]:not(.sound), :has(> input:checked)');
-      state.solid = lerp(state.solid, full ? 1 : 0, soft);
-      state.hover = lerp(state.hover, item.matches(":hover, :focus-visible") && !item.disabled ? 1 : 0, soft);
+      const over = item.matches(":hover, :focus-visible") && !item.disabled, full = item.matches('.primary, .right, [aria-pressed="true"]:not(.sound), :has(> input:checked)');
+      if (!state) lensState.set(item, state = {fill: full ? 1 : 0, hover: 0, drop: 0, tilt: 0, lean: 0, stirred: 0});
+      const pours = item.matches(".secondary, .answer, .choice, .menu-close"), goal = full || over && pours ? 1 : 0;
+      if (Math.abs(goal - state.fill) > .02) state.stirred = Math.max(state.stirred, .9);
+      state.fill = still.matches ? goal : state.fill + Math.sign(goal - state.fill) * Math.min(Math.abs(goal - state.fill), gap * (goal ? 3.6 : 2.8));
+      if (over && !state.hover && full) state.stirred = 1.6;
+      state.hover = over ? Math.max(.01, lerp(state.hover, 1, soft)) : state.hover < .01 ? 0 : lerp(state.hover, 0, soft);
+      if (over) { state.lean += drop.speed * .00016; state.stirred = Math.max(state.stirred, Math.min(1.8, Math.abs(drop.speed) * .04)); }
+      // The liquid swings back like a weight on a spring.
+      state.lean += (-state.tilt * 60 - state.lean * 3.2) * gap;
+      state.tilt = still.matches ? 0 : Math.max(-.3, Math.min(.3, state.tilt + state.lean * gap * 9));
+      state.stirred = Math.max(0, lerp(state.stirred, 0, 1 - Math.exp(-gap * 1.5)) - gap * .02);
+      state.drop = lerp(state.drop, item === nearest ? 13 + 5 * (1 - reach / 78) : 0, 1 - Math.exp(-gap * 9));
       put(box, Number(item.dataset.lens) || 12, state, day ? [.086, .035, .02] : [1, .973, .945]);
     }
+    drop.speed *= .8;
     if (loupe.on || loupe.size > .5) {
       loupe.size = lerp(loupe.size, loupe.on ? 58 : 0, soft);
       loupe.x = lerp(loupe.x, loupe.tx, still.matches ? 1 : 1 - Math.exp(-gap * 16)); loupe.y = lerp(loupe.y, loupe.ty, still.matches ? 1 : 1 - Math.exp(-gap * 16));
-      put({left: loupe.x - loupe.size, top: loupe.y - loupe.size, width: loupe.size * 2, height: loupe.size * 2}, 999, {solid: 0, hover: .4, zoom: .3}, [1, 1, 1]);
+      put({left: loupe.x - loupe.size, top: loupe.y - loupe.size, width: loupe.size * 2, height: loupe.size * 2}, 999, {fill: 0, hover: .4, zoom: .3}, [1, 1, 1]);
     }
     gl.disable(gl.BLEND);
   }
+  const drop = {on: false, x: 0, y: 0, tx: 0, ty: 0, speed: 0};
   const loupe = {on: false, size: 0, x: 0, y: 0, tx: 0, ty: 0};
   addEventListener("pointerdown", event => {
     const item = event.target.closest?.(lensKinds);
@@ -651,13 +844,37 @@ const stage = (() => {
     if (!asleep) requestAnimationFrame(frame);
   }
 
+  addEventListener("pointermove", event => {
+    const mouse = event.pointerType === "mouse", dx = event.clientX - drop.tx, dy = event.clientY - drop.ty;
+    if (!drop.on) { drop.x = event.clientX; drop.y = event.clientY; was = [event.clientX / width, 1 - event.clientY / height]; }
+    else {
+      stir = [event.clientX / width, 1 - event.clientY / height, Math.max(-.25, Math.min(.25, stir[2] + dx / width * 3.2)), Math.max(-.25, Math.min(.25, stir[3] - dy / height * 2.4))];
+      if (event.buttons && !event.target.closest?.("input, button, textarea")) press = [stir[0], stir[1], .12];
+      drop.speed += dx;
+    }
+    Object.assign(drop, {tx: event.clientX, ty: event.clientY, on: mouse});
+  }, {passive: true});
+  addEventListener("pointerdown", event => { press = [event.clientX / width, 1 - event.clientY / height, .9]; }, {passive: true});
+  document.documentElement.addEventListener("pointerleave", () => { drop.on = false; });
   addEventListener("pointermove", event => { pointer.x = event.clientX / (width || 1) * 2 - 1; pointer.y = 1 - event.clientY / (height || 1) * 2; }, {passive: true});
   for (const name of ["pointermove", "pointerdown", "scroll", "keydown", "input"]) addEventListener(name, () => { stirred = performance.now(); }, {passive: true, capture: true});
   document.addEventListener("visibilitychange", wake);
   canvas.addEventListener("webglcontextlost", () => { asleep = true; canvas.hidden = true; document.documentElement.classList.remove("glass", "soft"); });
   document.documentElement.classList.add("glass");
   heading = document.querySelector("[data-glass]");
-  Promise.all(["800 extra-condensed 60px Archivo", "600 30px Archivo"].map(font => document.fonts.load(font))).catch(() => {}).then(() => { fontsReady = true; headingKey = ""; });
+  Promise.all(["800 extra-condensed 60px Archivo", "600 30px Archivo"].map(font => document.fonts.load(font))).catch(() => {}).then(() => {
+    fontsReady = true; headingKey = "";
+    const c = document.createElement("canvas"), g = c.getContext("2d");
+    // The first eight came yesterday, the last eight came today.
+    c.width = c.height = 1024;
+    g.font = "600 58px ui-monospace, Consolas, monospace"; g.textAlign = "center"; g.textBaseline = "middle";
+    ['"1042"', '"rate"', "83.2", '"INR"', "{ }", '"1042"', '"currency"', "41.60", "1042", '"price"', "83.2", "null", "{ }", "1042", '"A12"', "10.5"].forEach((sign, at) => {
+      g.save(); g.translate(at % 4 * 256 + 128, Math.floor(at / 4) * 256 + 128);
+      const wide = g.measureText(sign).width; if (wide > 236) g.scale(236 / wide, 236 / wide);
+      g.fillText(sign, 0, 0); g.restore();
+    });
+    paint(signs, c);
+  });
   requestAnimationFrame(wake);
 
   return {
@@ -677,6 +894,8 @@ const stage = (() => {
     focus(position) { focused = position || 0; },
     turn(value) { spin = Math.max(-1.05, Math.min(1.05, value)); return spin; },
     peek(value) { peeked = value; },
+    /* A chapter's mood, or null while the hour of the day decides. */
+    mood(value) { mood = value; },
     loupe(on, x, y) { if (on && loupe.size < 1) { loupe.x = x; loupe.y = y; } loupe.on = on; if (on) { loupe.tx = x; loupe.ty = y; } },
     /* A picture of the glass as it stands, ready for words. */
     photo(target) {

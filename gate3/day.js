@@ -264,11 +264,17 @@ const solving = {item: null, seen: [], proven: 0, cases: 0, used: 0, over: false
 const tested = (item, at) => (tests[at][3] ? item.lane : beamFor(item.day))[tests[at][2] - 1];
 const standing = () => Object.keys(signatures).filter(name => solving.seen.every(at => !signatures[name][at] || signatures[name][at] === tested(solving.item, at)));
 
-function newCase() {
+async function copyText(text, done) {
+  try { await navigator.clipboard.writeText(text); notice(done); } catch { notice("Copy this: " + text); }
+}
+
+function newCase(number) {
+  const asked = measured.cases[number - 1];
   if (!solving.left.length) {
     solving.left = measured.cases.filter(item => item.day && signatures[item.verdict]?.every((mark, at) => !mark || mark === tested(item, at)));
     for (let i = solving.left.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [solving.left[i], solving.left[j]] = [solving.left[j], solving.left[i]]; }
   }
+  if (asked?.day && signatures[asked.verdict]) solving.left.push(asked);
   Object.assign(solving, {item: solving.left.pop(), seen: [], over: false});
   renderSolve();
 }
@@ -314,7 +320,12 @@ function renderSolve(said) {
     const next = node("button", "Next case", "primary");
     next.type = "button";
     next.onclick = () => { stage.focus(0); newCase(); el("tests").firstChild.focus({preventScroll: true}); };
-    words.append(next);
+    const dare = node("button", "Challenge someone", "secondary");
+    dare.type = "button";
+    dare.onclick = () => copyText(location.origin + location.pathname + "#solve=" + (measured.cases.indexOf(solving.item) + 1), "Link copied. It opens this same case.");
+    const both = node("div", undefined, "actions");
+    both.append(next, dare);
+    words.append(both);
     next.focus({preventScroll: true});
   }
   showTests();
@@ -343,6 +354,22 @@ const methods = [
     item => "The AI said “" + NAMES[item.ai].toLowerCase() + "”."]];
 const tally = {agent: ["right", "not sure", "wrong"], rollback: ["works again", "no such copy", "still broken"],
   history: ["right", "can't tell", "wrong"], ai: ["right", "not sure", "wrong"]};
+
+function saveResults() {
+  const cell = value => '"' + String(value).replaceAll('"', '""') + '"', word = {yes: "right", no: "wrong", unsure: "not sure"};
+  const rows = [["Case", "Day", "Reply", "Right answer", "This agent", "Rolling back", "Old copies with today's reply", "AI reading the changes"],
+    ...measured.cases.map((item, index) => [index + 1, item.day || "other", item.other || item.typed || item.choice, NAMES[item.verdict],
+      ...methods.map(([key, , mark]) => key === "rollback" ? {yes: "works again", no: "still broken", unsure: "no such copy"}[mark(item)] : word[mark(item)])])];
+  saveFile("it-worked-yesterday-results.csv", "text/csv", rows.map(row => row.map(cell).join(",")).join("\r\n") + "\r\n");
+}
+function saveFile(name, type, content) {
+  const link = node("a");
+  link.href = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], {type}));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  notice("Saved " + name + ".");
+}
 
 function renderScore() {
   el("score").replaceChildren(...methods.map(([key, name, mark]) => {
@@ -468,14 +495,7 @@ function reportText(journey) {
 function saveReport() {
   const journey = mode === "recorded" ? replay?.journey : live;
   if (!journey) return;
-  const link = node("a");
-  link.href = URL.createObjectURL(new Blob([reportText(journey)], {type: "text/markdown"}));
-  link.download = "case-report.md";
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  notice("Saved case-report.md.");
+  saveFile("case-report.md", "text/markdown", reportText(journey));
 }
 
 /* Cases seen in this browser, and links to them */
@@ -557,8 +577,101 @@ function shatter() {
   source.start();
 }
 
+/* Check your own: compare the shape of two replies in the browser, and write an adapter. */
+const kindOf = value => value === null ? "empty" : Array.isArray(value) ? "a list" : {string: "text", number: "a number", boolean: "true or false", object: "an object"}[typeof value];
+const pathName = path => path.reduce((name, key) => key === 0 ? name + "[ ]" : name ? name + "." + key : key, "") || "The reply";
+function compareReplies(old, now, path = []) {
+  const from = kindOf(old), to = kindOf(now), name = pathName(path), at = {path: path.slice(0, -1), key: path.at(-1)};
+  if (from !== to) return [{...at, kind: "type", from, to, old, now, risk: true, text: to === "empty" ? name + " is empty now. It was " + from + "." : name + " was " + from + " and is " + to + " now."}];
+  if (from === "a list") {
+    if (old.length && !now.length) return [{...at, kind: "note", text: name + " has nothing in it now."}];
+    return old.length ? compareReplies(old[0], now[0], [...path, 0]) : [];
+  }
+  if (from !== "an object") return old === now ? [] : [{...at, kind: "value", text: name + " has a new value of the same type."}];
+  const gone = Object.keys(old).filter(key => !Object.hasOwn(now, key)), fresh = Object.keys(now).filter(key => !Object.hasOwn(old, key));
+  const found = [];
+  for (const key of gone) {
+    const twin = fresh.findIndex(other => JSON.stringify(now[other]) === JSON.stringify(old[key]));
+    if (twin >= 0) found.push({path, key, other: fresh.splice(twin, 1)[0], kind: "renamed", risk: true});
+    else found.push({path, key, kind: "gone", risk: true, text: pathName([...path, key]) + " is gone."});
+  }
+  for (const item of found) if (item.other) item.text = pathName([...path, item.key]) + " is gone. " + pathName([...path, item.other]) + " has the same value, so it was probably renamed.";
+  found.push(...fresh.map(key => ({path, key, kind: "new", text: pathName([...path, key]) + " is new. Most apps ignore extra fields."})));
+  for (const key of Object.keys(old)) if (Object.hasOwn(now, key)) found.push(...compareReplies(old[key], now[key], [...path, key]));
+  return found;
+}
+const plainNumber = text => /^-?(0|[1-9]\d*)(\.\d+)?$/.test(text);
+function writeAdapter(found, language) {
+  const python = language === "python", lines = python ? ["import copy", "", "def adapt(reply):", "    reply = copy.deepcopy(reply)"] : ["function adapt(reply) {", "  reply = structuredClone(reply);"];
+  const pad = python ? "    " : "  ", note = python ? "# " : "// ", groups = new Map();
+  for (const item of found.filter(item => item.risk)) { const key = JSON.stringify(item.path); groups.set(key, [...groups.get(key) || [], item]); }
+  let count = 0;
+  for (const [key, items] of groups) {
+    let deep = 1, part = "reply", trail = "";
+    for (const step of JSON.parse(key)) {
+      if (step !== 0) { trail += "[" + JSON.stringify(step) + "]"; continue; }
+      const each = "item" + (++count);
+      lines.push(pad.repeat(deep) + (python ? "for " + each + " in " + part + trail + ":" : "for (const " + each + " of " + part + trail + ") {"));
+      part = each; trail = ""; deep++;
+    }
+    const spot = part + trail, tab = pad.repeat(deep), inner = tab + pad;
+    for (const item of items) {
+      const name = JSON.stringify(item.key), field = spot + "[" + name + "]";
+      const say = text => lines.push(...(python ? [tab + note + text] : [tab + note + text]));
+      if (typeof item.key !== "string") say(item.text + " Decide how your app should read it.");
+      else if (item.kind === "renamed") {
+        const other = JSON.stringify(item.other);
+        if (python) lines.push(tab + "if " + name + " not in " + spot + " and " + other + " in " + spot + ":", inner + field + " = " + spot + ".pop(" + other + ")");
+        else lines.push(tab + "if (!(" + name + " in " + spot + ") && " + other + " in " + spot + ") {", inner + field + " = " + spot + "[" + other + "];", inner + "delete " + spot + "[" + other + "];", tab + "}");
+      } else if (item.kind === "type" && item.from === "text" && item.to === "a number") {
+        if (python) lines.push(tab + "if type(" + spot + ".get(" + name + ")) in (int, float):", inner + field + " = str(" + field + ")");
+        else lines.push(tab + "if (typeof " + field + " === \"number\") " + field + " = String(" + field + ");");
+      } else if (item.kind === "type" && item.from === "a number" && item.to === "text" && plainNumber(item.now)) {
+        if (python) lines.push(tab + "if isinstance(" + spot + ".get(" + name + "), str):", inner + field + " = " + (item.now.includes(".") ? "float" : "int") + "(" + field + ")");
+        else lines.push(tab + "if (typeof " + field + " === \"string\") " + field + " = Number(" + field + ");");
+      } else say(item.text + " Decide what your app should do.");
+    }
+    if (!python) while (deep-- > 1) lines.push(pad.repeat(deep) + "}");
+    else if (lines.at(-1).trim().startsWith("#") && deep > 1) lines.push(tab + "pass");
+  }
+  lines.push(pad + "return reply" + (python ? "" : ";"), ...(python ? [] : ["}"]));
+  return lines.join("\n");
+}
+const checking = {language: "python", found: []};
+function checkReplies() {
+  const value = {}, said = el("check-says"), list = el("check-list");
+  let wrong = "";
+  for (const [id, name] of [["check-old", "The old reply"], ["check-new", "The new reply"]]) {
+    try {
+      value[id] = JSON.parse(el(id).value);
+      if (value[id] === null || typeof value[id] !== "object") throw 0;
+      el(id).removeAttribute("aria-invalid");
+    } catch { el(id).setAttribute("aria-invalid", "true"); wrong ||= name + " isn't a JSON object or list yet."; }
+  }
+  list.replaceChildren();
+  el("check-fix").hidden = true;
+  if (wrong) return update(said, wrong);
+  checking.found = compareReplies(value["check-old"], value["check-new"]);
+  const risky = checking.found.filter(item => item.risk);
+  update(said, risky.length ? risky.length + (risky.length === 1 ? " change" : " changes") + " could break your app." : "The shape is the same. Look at your own change next.");
+  list.append(...[...risky, ...checking.found.filter(item => !item.risk)].slice(0, 40).map(item => node("li", item.text, item.risk ? "risk" : "calm")));
+  el("check-fix").hidden = !risky.length;
+  showAdapter();
+  tone(risky.length ? "bad" : "good");
+}
+function showAdapter() {
+  update(el("check-code"), writeAdapter(checking.found, checking.language));
+  for (const id of ["python", "javascript"]) el("in-" + id).setAttribute("aria-pressed", String(checking.language === id));
+}
+const SAMPLE = [{order: 1042, customer: {name: "Asha", phone: "555-0142"}, items: [{sku: "A-7", price: 41.6}], paid: true},
+  {order: "1042", customer: {full_name: "Asha", phone: "555-0142"}, items: [{sku: "A-7", price: "41.60"}], paid: true, currency: "INR"}];
+function fillSample() {
+  ["check-old", "check-new"].forEach((id, at) => { el(id).value = JSON.stringify(SAMPLE[at], null, 2); });
+  checkReplies();
+}
+
 /* A quiet chord that follows the light in the sky. */
-let hum;
+let hum, sounding = 6;
 function ambience() {
   if (soundOn && !hum) {
     audio ||= new AudioContext();
@@ -576,7 +689,7 @@ function ambience() {
     })};
   }
   if (!hum) return;
-  const light = stage.light || 6, at = audio.currentTime;
+  const light = sounding, at = audio.currentTime;
   hum.level.gain.setTargetAtTime(soundOn && !document.hidden ? .018 : 0, at, .4);
   hum.filter.frequency.setTargetAtTime(light > 6.5 ? 190 : 760 - light * 70, at, .8);
   hum.waves[1].frequency.setTargetAtTime(light > 6.5 ? 130.8 : light > 5.5 ? 155.6 : 164.8, at, .8);
@@ -600,12 +713,7 @@ function savePicture(from) {
   g.textAlign = "right";
   g.fillText("It Worked Yesterday", 1526, 772);
   out.toBlob(blob => {
-    const link = node("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = "it-worked-yesterday.png";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    notice("Saved it-worked-yesterday.png.");
+    saveFile("it-worked-yesterday.png", "image/png", blob);
   });
 }
 
@@ -632,8 +740,10 @@ function showFlight() {
 const dawnLight = () => el("dawn").getBoundingClientRect().top < innerHeight * .42;
 
 /* The menu: each chapter has its own light, and the sky shows it. */
-const CHAPTERS = [["desk", "Now", 6], ["fly", "Go back", 5], ["try", "Replay a day", 7], ["solve", "Be the agent", 4], ["guess", "Beat the AI", 3],
-  ["results", "Results", 7], ["how", "How it works", 2], ["dawn", "Tomorrow", 1]];
+const CHAPTERS = [["desk", "Now", 6], ["fly", "Go back", 5], ["try", "Replay a day", 7], ["solve", "Be the agent", 8], ["guess", "Beat the AI", 9],
+  ["results", "Results", 10], ["check", "Check your own", 11], ["how", "How it works", 12], ["dawn", "Tomorrow", 2.7]];
+// Without the glass the page keeps one dark background, so its words stay light.
+const bright = light => light <= 6 || stage.ready && (light === 9 || light === 11);
 function openMenu() {
   if (el("menu").open) return;
   stopTour();
@@ -654,7 +764,7 @@ function pointAt(item) {
   style.width = item.offsetWidth + 40 + "px";
   style.height = item.offsetHeight + 4 + "px";
   stage.peek(Number(item.dataset.light));
-  document.body.dataset.sky = Number(item.dataset.light) > 6 ? "night" : "day";
+  document.body.dataset.sky = bright(Number(item.dataset.light)) ? "day" : "night";
 }
 function go(id, long = 0) {
   if (screen !== "start") el("home").click();
@@ -763,19 +873,19 @@ hooks.answer = (journey, verdict, repaired) => {
 
 el("hours-shown").replaceChildren(...many("span", HOURS));
 stage.onland = result => tone(result === "F" ? "crack" : "pass");
-stage.scene(el("day-slot"), {layout: "day", sky: "day", result: position => position > 2 ? "F" : "P", day: () => "monday"});
-stage.scene(el("setup-slot"), {layout: "day", sky: 7, result: () => "-", day: () => document.querySelector("[name=day]:checked")?.value || "monday"});
-stage.scene(el("try-slot"), {layout: "row", sky: 7, day: () => picked.day,
+stage.scene(el("day-slot"), {layout: "day", result: position => position > 2 ? "F" : "P", day: () => "monday"});
+stage.scene(el("setup-slot"), {layout: "day", result: () => "-", day: () => document.querySelector("[name=day]:checked")?.value || "monday"});
+stage.scene(el("try-slot"), {layout: "row", day: () => picked.day,
   result: position => picked.fixed && position === 6 ? "P" : measuredCase()?.lane[position - 1] || "-"});
-stage.scene(el("game-slot"), {layout: "row", sky: 7, day: () => measured?.cases.find(row => row.id === rounds[game.round])?.day || "monday",
+stage.scene(el("game-slot"), {layout: "row", day: () => measured?.cases.find(row => row.id === rounds[game.round])?.day || "monday",
   result: position => game.shown?.lane[position - 1] || "-"});
-stage.scene(el("solve-slot"), {layout: "row", sky: 7, day: () => solving.item?.day || "monday", result: position => {
+stage.scene(el("solve-slot"), {layout: "row", day: () => solving.item?.day || "monday", result: position => {
   const seen = solving.seen.filter(at => tests[at][2] === position).map(at => tested(solving.item, at));
   return seen.length ? seen.includes("F") ? "F" : "P" : "-"; }});
-stage.scene(el("fly-slot"), {layout: "flight", sky: () => { const {hour, turn} = flight(); return turn > .12 ? 7 : hour; }, day: () => "monday",
+stage.scene(el("fly-slot"), {layout: "flight", day: () => "monday",
   result: position => position > 2 ? "F" : "P", flight});
-stage.scene(el("dawn-slot"), {layout: "stack", sky: () => dawnLight() ? 2.7 : 7, day: () => "monday", result: () => "P"});
-stage.scene(el("case-slot"), {layout: "row", sky: 7, day: () => hooks.day || "monday", result: position => hooks.lane?.[position - 1] || "-"});
+stage.scene(el("dawn-slot"), {layout: "stack", day: () => "monday", result: () => "P"});
+stage.scene(el("case-slot"), {layout: "row", day: () => hooks.day || "monday", result: position => hooks.lane?.[position - 1] || "-"});
 setHour(6);
 openingShot();
 el("day-slot").addEventListener("pointerdown", dragDay);
@@ -793,10 +903,13 @@ function follow() {
   const start = screen === "start";
   if (start) showFlight();
   document.body.classList.toggle("away", scrollY > innerHeight * .6);
-  const fly = el("fly").getBoundingClientRect();
-  const day = start && (fly.top > innerHeight * .45 || fly.bottom > innerHeight * .6 && flight().turn <= .12 || dawnLight());
-  if (!el("menu").open && document.body.dataset.sky !== (day ? "day" : "night")) document.body.dataset.sky = day ? "day" : "night";
-  const here = start ? CHAPTERS.findLast(([id]) => !el(id).hidden && el(id).getBoundingClientRect().top < innerHeight * .5) : null;
+  const here = start ? CHAPTERS.findLast(([id]) => !el(id).hidden && el(id).getBoundingClientRect().top < innerHeight * .5) || CHAPTERS[0] : null;
+  let light = here ? here[2] : 13;
+  if (here?.[0] === "fly") { const {hour, turn} = flight(); light = turn > .12 ? 7 : hour; }
+  if (here?.[0] === "dawn" && !dawnLight()) light = 12;
+  stage.mood(here?.[0] === "desk" ? null : light);
+  if (!el("menu").open) document.body.dataset.sky = bright(light) ? "day" : "night";
+  sounding = light;
   update(el("where"), here ? here[1] : screen === "setup" ? "New case" : "Case");
   for (const link of el("chapters").children) if (link.dataset.id === here?.[0]) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current");
   const done = start ? scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight) * 6 : 6;
@@ -862,6 +975,12 @@ addEventListener("pointermove", event => {
   item.style.setProperty("--lean-x", ((event.clientX - box.left) / box.width - .5) * 9 + "px");
   item.style.setProperty("--lean-y", ((event.clientY - box.top) / box.height - .5) * 7 + "px");
 }, {passive: true});
+el("save-results").onclick = saveResults;
+el("check-run").onclick = checkReplies;
+el("check-sample").onclick = fillSample;
+el("check-swap").onclick = () => { [el("check-old").value, el("check-new").value] = [el("check-new").value, el("check-old").value]; checkReplies(); };
+for (const id of ["python", "javascript"]) el("in-" + id).onclick = () => { checking.language = id; showAdapter(); };
+el("check-copy").onclick = () => copyText(el("check-code").textContent, "Copied the adapter. Test it with both replies before you use it.");
 el("save-report").onclick = saveReport;
 el("share-case").onclick = shareCase;
 el("try-live").onclick = runForReal;
@@ -879,9 +998,10 @@ function fillSwitches() {
 }
 fillSwitches();
 renderHistory();
-request("/api/measured").then(value => { measured = value; renderTry(); newCase(); renderGame(); renderScore(); follow();
+request("/api/measured").then(value => { measured = value; const dared = /^#solve=(\d{1,2})$/.exec(location.hash);
+  renderTry(); newCase(dared?.[1]); renderGame(); renderScore(); follow();
   // A link to a chapter only lands in the right place once the page has its full height.
-  const chapter = CHAPTERS.find(([id]) => "#" + id === location.hash);
+  const chapter = CHAPTERS.find(([id]) => "#" + id === (dared ? "#solve" : location.hash));
   if (chapter && screen === "start") {
     history.replaceState(null, "", location.pathname + location.search);
     scrollTo({top: el(chapter[0]).offsetTop, behavior: "instant"});

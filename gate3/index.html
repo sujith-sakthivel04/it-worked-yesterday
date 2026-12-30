@@ -125,6 +125,30 @@
         <p id="case-story" class="case-story" aria-live="polite"></p>
         <p class="small">We wrote these 20 cases and ran them on one computer, with a stand-in for our own AI. “AI reading the changes” was one small model with one try per case.</p>
         <p id="live-record" class="live-record"></p>
+        <div class="actions"><button type="button" class="secondary" id="save-results">Save all 20 results</button></div>
+      </section>
+      <section id="check" class="act" aria-labelledby="check-title">
+        <div class="act-head">
+          <h2 id="check-title">Now check your own.</h2>
+          <p class="lead">Did a reply change under your app? Paste one it used to get and one it gets now. This finds what changed and writes a small adapter. Nothing you paste leaves your browser.</p>
+        </div>
+        <div class="papers">
+          <div><label for="check-old">It used to send</label><textarea id="check-old" rows="9" maxlength="50000" spellcheck="false" placeholder='{"reference": "1042"}' aria-describedby="check-says"></textarea></div>
+          <button type="button" class="secondary swap" id="check-swap" aria-label="Swap the two replies">⇄</button>
+          <div><label for="check-new">Now it sends</label><textarea id="check-new" rows="9" maxlength="50000" spellcheck="false" placeholder='{"reference": 1042}' aria-describedby="check-says"></textarea></div>
+        </div>
+        <div class="actions">
+          <button type="button" class="primary" id="check-run">Compare them</button>
+          <button type="button" class="secondary" id="check-sample">Use an example</button>
+        </div>
+        <div class="checked">
+          <div><p id="check-says" class="check-says" role="status"></p><ul id="check-list" class="check-list"></ul></div>
+          <div id="check-fix" hidden>
+            <div class="actions"><button type="button" class="choice" id="in-python" aria-pressed="true">Python</button><button type="button" class="choice" id="in-javascript" aria-pressed="false">JavaScript</button><button type="button" class="secondary" id="check-copy">Copy the adapter</button></div>
+            <pre id="check-code" tabindex="0"></pre>
+            <p class="small">This compares the shape of two examples. It doesn't run your app, so test the adapter with both replies.</p>
+          </div>
+        </div>
       </section>
       <section id="how" class="act how" aria-labelledby="how-title">
         <h2 id="how-title">What really happens.</h2>

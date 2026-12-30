@@ -182,7 +182,7 @@ async function browser(directory) {
   }
 }
 
-test("the same page displays real saved case evidence and handles interrupted visits", {skip: !exe, timeout: 100000}, async t => {
+test("the same page displays real saved case evidence and handles interrupted visits", {skip: !exe, timeout: 170000}, async t => {
   const evidence = join(root, "..", ".gate3-evidence");
   mkdirSync(evidence, {recursive: true});
   const directory = mkdtempSync(join(evidence, "iwy-page-"));
@@ -331,7 +331,7 @@ test("the same page displays real saved case evidence and handles interrupted vi
       await key("ArrowLeft");
       assert.match(await read("clock-says"), /^15:40/);
       await key("m");
-      assert.equal(await tab.evaluate("el('menu').open && el('chapters').children.length"), 8);
+      assert.equal(await tab.evaluate("el('menu').open && el('chapters').children.length"), 9);
       await tab.evaluate("el('chapters').children[5].click()");
       assert.equal(await tab.evaluate("el('menu').open"), false);
       await until(async () => await read("where") === "Results");
@@ -339,8 +339,33 @@ test("the same page displays real saved case evidence and handles interrupted vi
       assert.ok(await seen("tour"));
       await key("Escape");
       assert.equal(await seen("tour"), false);
+      await click("check-run");
+      assert.match(await read("check-says"), /isn't a JSON object or list yet/);
+      await click("check-sample");
+      assert.equal(await read("check-says"), "3 changes could break your app.");
+      assert.match(await read("check-list"), /customer\.name is gone\. customer\.full_name has the same value/);
+      const adapted = await tab.evaluate(`JSON.stringify([0, 1].map(at => {
+        const lines = writeAdapter(checking.found, "javascript");
+        return [lines, SAMPLE[at]];
+      }))`);
+      for (const [code, reply] of JSON.parse(adapted)) {
+        const fixed = Function(code + "; return adapt;")()(reply);
+        assert.deepEqual([fixed.order, fixed.customer.name, fixed.items[0].price], [1042, "Asha", 41.6]);
+      }
+      const python = spawnSync(process.env.IWY_PYTHON || "python", ["-c", "import json,sys\ncode,replies=json.load(sys.stdin)\nscope={}\nexec(code,scope)\nprint(json.dumps([scope['adapt'](r) for r in replies]))"],
+        {input: await tab.evaluate("JSON.stringify([writeAdapter(checking.found, 'python'), SAMPLE])"), encoding: "utf8"});
+      assert.equal(python.status, 0, python.stderr);
+      for (const fixed of JSON.parse(python.stdout)) assert.deepEqual([fixed.order, fixed.customer.name, fixed.items[0].price], [1042, "Asha", 41.6]);
+      const shape = (old, now) => tab.evaluate("compareReplies(" + JSON.stringify(old) + ", " + JSON.stringify(now) + ").map(item => item.kind + (item.risk ? '!' : '')).join()");
+      assert.equal(await shape({a: 1}, {a: 2}), "value");
+      assert.equal(await shape({a: 1, b: null}, {a: null, c: 3}), "gone!,new,type!");
+      assert.equal(await shape([{a: 1}], []), "note");
       await tab.evaluate("HTMLAnchorElement.prototype.click = function () { window.saved = this.download; }; document.querySelector('[data-picture=try]').click()");
       await until(async () => await tab.evaluate("window.saved") === "it-worked-yesterday.png");
+      await click("save-results");
+      assert.equal(await tab.evaluate("window.saved"), "it-worked-yesterday-results.csv");
+      await tab.evaluate("newCase(7)");
+      assert.equal(await tab.evaluate("solving.item.id"), await tab.evaluate("measured.cases[6].id"));
     });
 
     await t.test("a guess, the rollback cost, the report and the slider follow the case", async () => {

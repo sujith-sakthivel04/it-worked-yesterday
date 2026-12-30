@@ -18,6 +18,7 @@ The start page needs no live case:
 - Drag the day back through six sheets of glass, one for each saved copy, and watch what a rollback costs you.
 - Shine yesterday's and today's reply through all six copies. Where the app breaks, the glass cracks. These results were measured earlier.
 - Be the agent: clear five suspects with three tests, using the same measured results.
+- Paste an old and a new reply from your own app. The page finds what changed and writes a small adapter in Python or JavaScript, without sending anything.
 - Guess what broke five days, with the same clues we gave an AI.
 
 Press T for a 45-second tour, M for the menu, or the arrow keys to move through the day.
