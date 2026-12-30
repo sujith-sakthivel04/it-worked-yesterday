@@ -28,6 +28,8 @@ from gate3.startup import ERRORS, LOG, PREFIX
 AI_PAUSE = 12  # seconds between comparison questions, to stay under the free per-minute limit
 
 EVIDENCE = REPO / ".gate3-evidence"
+# Kept by the operator after an export. The first is the first choice on the page.
+RECORDINGS = ("recorded-monday.json", "recorded-early-warning.json", "recorded-tuesday.json")
 GATE2_CASES = ("3f3f0614244c", "a17728df95ff", "50a663657461")
 SETUP_SECONDS = 600
 STATUS = {"cold", "stopped", "suspended", "warm_stopped"}
@@ -191,6 +193,14 @@ class Deployment(Host):
         self.save()
         self.revoke()
 
+    def saved_recordings(self):
+        from gate3.static import verified_recording
+
+        try:
+            return [verified_recording(path) for path in (self.evidence / name for name in RECORDINGS) if path.is_file()]
+        except (OSError, ValueError) as exc:
+            raise GateError(f"A saved recording could not be used. {exc}") from None
+
     def prepare_sprite(self, sprite, files, label):
         super().prepare_sprite(sprite, files, label)
         self.api.set_limit(sprite, persistent_limit_cents(label, self.meta["idle_allowance"], self.meta["case_budget"]))
@@ -202,6 +212,7 @@ class Deployment(Host):
             raise GateError("Supply a Box folder ID and a child lifetime from 1 to 240 hours.")
         if not 0 < cap <= MAX_CAP or not 1 <= cases_per_day <= MAX_DAILY_CASES:
             raise GateError("Use a cap up to $5.00 and a daily limit from 1 to 40 cases.")
+        recordings = self.saved_recordings()
         idle = idle_allowance(ttl_hours)
         namespace = uuid4().hex[:12]
         reservation = "gate3-setup-" + namespace
@@ -253,7 +264,9 @@ class Deployment(Host):
                     {"owner": self.meta["owner"], "folder": folder, "baseline": baseline,
                      "case_budget": case_budget, "cases_per_day": cases_per_day, "public_origin": self.meta["public_origin"],
                      "token_expires": self.meta["token_expires"]}))
-                if gate2_recording:
+                if recordings:
+                    self.upload(CONTROLLER, "gate3-recorded.json", encoded_record({"cases": recordings}))
+                elif gate2_recording:
                     self.upload(CONTROLLER, "gate3-recorded.json", encoded_record(gate2_recording))
                     write_metadata(self.evidence / "recorded.json", gate2_recording)
             with self.step("setup.service_preflight"):

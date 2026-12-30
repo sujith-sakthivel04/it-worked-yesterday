@@ -739,7 +739,7 @@ function recordedFinal() {
     journey.fixed = journey.proof.fixed_cells || [];
     journey.opened = journey.proof.opened || 0;
     replay.elapsed = journey.proof.seconds || 0;
-  }
+  } else replay.elapsed = Math.min(replay.elapsed, replay.events.at(-1).at - replay.base);
   replay.finished = true;
   if (replay.events.length) showSeek();
   el("pause").hidden = true;

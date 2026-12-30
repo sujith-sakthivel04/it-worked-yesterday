@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from gate3.queue import QueueError
-from gate3.recorded import scrub
+from gate3.recorded import recording_reply
 from gate3.scenario import CHOICES, DAYS, EXAMPLES, public_days, public_replies, sensitive, typed_value
 
 BODY_LIMIT = 1024
@@ -201,6 +201,6 @@ def create_app(queue, model, supervisor, *, local=False, public_origin=None, rea
         saved = recorded()
         if saved is None:
             raise QueueError(404, "There is no saved recorded case yet.")
-        return {"label": "Recorded case", "recorded": True, "case": scrub(saved, secret)}
+        return recording_reply(saved, secret)
 
     return app

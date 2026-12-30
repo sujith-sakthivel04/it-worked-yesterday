@@ -88,6 +88,10 @@ The start page reads `gate3/measured.json`. Rebuild it after a new evaluation ru
 .\.venv-gate2\Scripts\python.exe -m gate3.measured
 ```
 
+## Recordings on the live page
+
+Copy finished exports to `recorded-monday.json`, `recorded-early-warning.json` and `recorded-tuesday.json` in `.gate3-evidence`. Setup checks each one before it spends anything, then puts them on the page so a visitor can pick one. A later export replaces them on the page. Without these files, setup uses the archived Gate 2 case.
+
 ## Recorded backup
 
 Export a finished Gate 3 live case first, then build the backup folder.

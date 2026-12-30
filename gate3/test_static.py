@@ -55,3 +55,26 @@ def test_static_build_refuses_non_https_or_credentialed_live_links(tmp_path, url
 def test_the_start_page_numbers_match_the_saved_evaluation():
     from gate3.measured import TARGET, condense
     assert json.loads(TARGET.read_bytes()) == condense()
+
+
+def test_setup_offers_every_saved_recording_and_stops_on_a_damaged_one(tmp_path):
+    from gate1.sprites import GateError
+    from gate3 import run
+    from gate3.recorded import encoded_record, recording_reply
+
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    deployment = run.Deployment("fixture-token", api_factory=lambda _: None, evidence=evidence)
+    assert deployment.saved_recordings() == []
+    one = sample(tmp_path).read_bytes()
+    for name in run.RECORDINGS[:2]:
+        (evidence / name).write_bytes(one)
+    found = deployment.saved_recordings()
+    shown = recording_reply(json.loads(encoded_record({"cases": found})))
+    assert shown["recorded"] and shown["cases"] == [json.loads(one)] * 2 and "case" not in shown
+    assert set(recording_reply(found[0])) == {"label", "recorded", "case"}
+    (evidence / run.RECORDINGS[2]).write_bytes(b"{}")
+    with pytest.raises(GateError, match="saved recording"):
+        deployment.setup("0", 6)
+    assert deployment.meta is None or not deployment.meta.get("namespace")
+    assert deployment.ledger.total() == 0

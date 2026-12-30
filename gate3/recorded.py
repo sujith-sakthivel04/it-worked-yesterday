@@ -45,5 +45,12 @@ def chunk(blob, offset, size=12_000):
             "sha256": digest(blob)}
 
 
+def recording_reply(saved, secret=""):
+    """One saved case, or the set that setup chose for the visitor to pick from."""
+    clean = scrub(saved, secret)
+    return {"label": "Recorded case", "recorded": True,
+            **({"cases": clean["cases"]} if "cases" in clean else {"case": clean})}
+
+
 def encoded_record(value):
     return encode(scrub(value))
