@@ -321,6 +321,8 @@ test("the same page displays real saved case evidence and handles interrupted vi
         assert.equal(right, true);
       }
       assert.match(await read("solve-tally"), new RegExp("^" + count + " of " + count + " proven"));
+      // The glass has to line up with the words on it, also beside a scrollbar.
+      assert.ok(await tab.evaluate("!stage.ready || Math.abs(el('stage').width / devicePixelRatio - document.documentElement.clientWidth) < 1"));
       await tab.evaluate("scrollTo({top: flyTo(0.3), behavior: 'instant'})");
       await until(async () => await read("fly-hour") === "13:15");
       assert.equal(await tab.evaluate("document.querySelectorAll('#fly-list .lost').length"), 3);

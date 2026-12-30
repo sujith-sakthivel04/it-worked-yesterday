@@ -7,7 +7,7 @@ const stage = (() => {
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const quiet = {ready: false, scene() {}, hour() {}, lanes() {}, fix() {}, open() {}, focus() {}, turn() { return 0; }, peek() {}, loupe() {}, photo() { return false; }};
   let gl;
-  try { gl = canvas.getContext("webgl2", {antialias: true, alpha: false, powerPreference: "high-performance"}); } catch { /* The page works without it. */ }
+  try { gl = canvas.getContext("webgl2", {antialias: false, depth: false, alpha: false, powerPreference: "high-performance"}); } catch { /* The page works without it. */ }
   if (!gl) { canvas.hidden = true; return quiet; }
 
   /* Skies: top, middle, bottom, light position and light colour */
@@ -41,7 +41,7 @@ const stage = (() => {
     glass: make(common + `
       in vec3 spot; in vec2 uv; in vec2 heart; in vec3 normal; in vec2 kind;
       uniform mat4 view,model; uniform float burst; uniform vec2 hit; uniform vec2 size;
-      out vec2 tex; out vec3 face; out float edge; out vec3 seen; flat out float piece;
+      centroid out vec2 tex; out vec3 face; out float edge; out vec3 seen; flat out float piece;
       vec3 spin(vec3 v,vec3 k,float a){ return v*cos(a)+cross(k,v)*sin(a)+k*dot(k,v)*(1.-cos(a)); }
       void main(){
         vec2 off=heart-hit; float far=length(off); float pull=burst*exp(-far*1.5);
@@ -52,7 +52,7 @@ const stage = (() => {
         p+=vec3(way*pull*(.12+.34*r),pull*(r*1.15-.12));
         tex=uv; face=mat3(model)*spin(normal,k,turn); edge=kind.x; piece=r;
         vec4 w=model*vec4(p*vec3(size,1.),1.); seen=w.xyz; gl_Position=view*w; }`, common + `
-      in vec2 tex; in vec3 face; in float edge; in vec3 seen; flat in float piece; out vec4 color;
+      centroid in vec2 tex; in vec3 face; in float edge; in vec3 seen; flat in float piece; out vec4 color;
       uniform sampler2D behind,screen; uniform vec2 pixels; uniform vec3 eye,light,high; uniform float fade,burst,lit,plain,show; uniform vec2 size;
       void main(){
         if(edge>1.5&&edge<2.5&&burst<.004) discard;
@@ -63,9 +63,9 @@ const stage = (() => {
         vec3 c; c.r=texture(behind,at-bend*.90).r; c.g=texture(behind,at-bend).g; c.b=texture(behind,at-bend*1.12).b;
         float shine=pow(1.-max(dot(n,v),0.),3.);
         c=mix(c,high,clamp(.07+shine*.5,0.,.6)*(1.-.6*plain));
-        float sheen=tex.x*.8+tex.y*.45+eye.x*.35; c+=light*(.10*smoothstep(.12,0.,abs(sheen-.62))+.05*smoothstep(.05,0.,abs(sheen-.82)));
-        c+=light*(.55*smoothstep(.012,0.,e)+.12*smoothstep(.07,.0,e));
-        if(edge<1.5){ if(plain<.5){ vec4 s=texture(screen,vec2(tex.x,1.-tex.y)); s*=show; c=c*(1.-s.a)+s.rgb*(edge<.5?1.:.6); } }
+        float sheen=tex.x*.8+tex.y*.45+eye.x*.35; float room=1.-.6*dot(c,vec3(.3333)); c+=light*room*(.10*smoothstep(.12,0.,abs(sheen-.62))+.05*smoothstep(.05,0.,abs(sheen-.82)));
+        c+=light*room*(.7*smoothstep(.012,0.,e)+.14*smoothstep(.07,.0,e));
+        if(edge<1.5){ if(plain<.5){ vec4 s=texture(screen,vec2(tex.x,1.-tex.y),-.7); s*=show; c=c*(1.-s.a)+s.rgb*(edge<.5?1.:.6); } }
         else c=mix(c,mix(high,vec3(1.),.6),edge>2.5?.5:.30);
         c+=light*lit*(.10*(1.-plain)+.03+.7*smoothstep(.02,0.,e));
         color=vec4(mix(texture(behind,at).rgb,c,fade),1.); }`),
@@ -186,7 +186,15 @@ const stage = (() => {
     gl.generateMipmap(gl.TEXTURE_2D);
     if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
   }
-  const behind = texture(false), words = texture(true);
+  const behind = texture(false), words = texture(false);
+  // The scene is drawn smooth-edged off screen. Only the part a sheet covers is copied for it to bend.
+  const scene = gl.createFramebuffer(), flat = gl.createFramebuffer(), paintBuffer = gl.createRenderbuffer(), depthBuffer = gl.createRenderbuffer();
+  function capture(x0, y0, x1, y1) {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flat);
+    gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
+  }
 
   /* What is on each screen */
   const hours = ["09:10", "10:00", "11:30", "13:15", "15:40", "Now"];
@@ -239,8 +247,8 @@ const stage = (() => {
     screen: texture(true), key: ""}));
   const beams = Array.from({length: 6}, () => [{result: null, at: 0, wait: 0}, {result: null, at: 0, wait: 0}]);
   const pointer = {x: 0, y: 0, sx: 0, sy: 0};
-  let scenes = [], hour = 6, shownHour = 6, mended = false, opened = 0, focused = 0, spin = -.62, peeked = null, clear = 1, lensTime = 0, lenses = [];
-  let sky = [...skies[5]], ratio = 1, width = 0, height = 0, density = 1, quality = 1, slow = 0, last = 0, clock = 0, asleep = true, heading, headingKey = "";
+  let scenes = [], hour = 6, shownHour = 6, mended = false, opened = 0, focused = 0, spin = -.78, peeked = null, clear = 1, lensTime = 0, lenses = [];
+  let sky = [...skies[5]], ratio = 1, width = 0, height = 0, density = 1, level = 0, slow = 0, quick = 0, climbs = 0, last = 0, drawn = 0, started = 0, stirred = 0, resting = false, skipped = false, clock = 0, asleep = true, heading, headingKey = "", wordsSize = [1, 1];
   let fontsReady = false, current = null;
 
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -339,39 +347,60 @@ const stage = (() => {
     });
   }
 
+  /* Four levels of effort: smooth edges go first, then size. The title stays sharp at every level. */
+  const levels = [[4, 1], [2, 1], [0, 1], [0, .8]];
+  let device = null, samples = -1;
+  if (window.ResizeObserver) try {
+    new ResizeObserver(([entry]) => { const size = entry.devicePixelContentBoxSize?.[0]; device = size && [size.inlineSize, size.blockSize]; }).observe(canvas, {box: "device-pixel-content-box"});
+  } catch { /* Older browsers round instead. */ }
   function resize() {
-    const wide = innerWidth, high = innerHeight;
-    const next = Math.min(devicePixelRatio || 1, wide < 800 ? 1.6 : 1.75) * quality;
-    if (wide === width && high === height && next === density) return;
-    width = wide; height = high; density = next; ratio = width / height;
-    canvas.width = Math.round(width * density); canvas.height = Math.round(height * density);
+    // The canvas stops at the scrollbar, so its own size counts, not the window's.
+    const wide = canvas.clientWidth, high = canvas.clientHeight, ask = devicePixelRatio || 1, [edges, size] = levels[level];
+    const scale = Math.min(1, 2 / ask) * size, full = device && Math.abs(device[0] - wide * ask) < 2 ? device : [Math.round(wide * ask), Math.round(high * ask)];
+    const across = Math.max(1, Math.round(full[0] * scale)), down = Math.max(1, Math.round(full[1] * scale));
+    if (wide === width && high === height && across === canvas.width && down === canvas.height && edges === samples) return;
+    width = wide; height = high; ratio = width / height; density = across / width; samples = edges;
+    canvas.width = across; canvas.height = down;
+    document.documentElement.classList.toggle("soft", size < 1);
     gl.bindTexture(gl.TEXTURE_2D, behind);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, canvas.width, canvas.height, 0, gl.RGB, gl.UNSIGNED_BYTE, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, across, down, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, flat);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, behind, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
+    const most = Math.min(edges, gl.getParameter(gl.MAX_SAMPLES));
+    for (const [buffer, format, place] of [[paintBuffer, gl.RGBA8, gl.COLOR_ATTACHMENT0], [depthBuffer, gl.DEPTH_COMPONENT16, gl.DEPTH_ATTACHMENT]]) {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, most, format, across, down);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, place, gl.RENDERBUFFER, buffer);
+    }
     headingKey = "";
   }
 
   function drawHeading() {
-    if (!heading || !fontsReady) return 0;
+    if (!heading || !fontsReady || levels[level][1] < 1) return 0;
     const box = heading.getBoundingClientRect();
     if (box.bottom < 0 || box.top > height || !box.width) return 0;
     const style = getComputedStyle(heading), size = parseFloat(style.fontSize), pad = size * .2;
-    const key = [box.width, box.height, size, density].join();
+    const left = Math.round((box.left - pad) * density), top = Math.round((box.top - pad) * density);
+    const key = [box.width, box.height, box.left, size, density].join();
     if (key !== headingKey) {
       headingKey = key;
       const c = document.createElement("canvas"), g = c.getContext("2d"), scale = Math.min(density, 4096 / (box.width + pad * 2));
-      c.width = (box.width + pad * 2) * scale; c.height = (box.height + pad * 2) * scale;
+      c.width = Math.ceil((box.width + pad * 2) * scale); c.height = Math.ceil((box.height + pad * 2) * scale);
+      wordsSize = [c.width / scale * density, c.height / scale * density];
       g.scale(scale, scale);
       g.font = `${style.fontWeight} ${style.fontStretch === "62.5%" ? "extra-condensed" : ""} ${size}px Archivo, sans-serif`;
       g.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
       const lines = heading.querySelectorAll("span");
       for (const line of lines) {
         const spot = line.getBoundingClientRect(), m = g.measureText("x");
-        g.fillText(line.textContent, spot.left - box.left + pad, spot.top - box.top + pad + (spot.height - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent);
+        g.fillText(line.textContent, spot.left - left / density, spot.top - box.top + pad + (spot.height - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent);
       }
       paint(words, c);
     }
-    const w = (box.width + pad * 2) / width, h = (box.height + pad * 2) / height;
-    gl.uniform4f(programs.sky.at.place, (box.left - pad) / width, 1 - (box.top - pad) / height - h, w, h);
+    // Whole device pixels keep the letters sharp.
+    const w = wordsSize[0] / canvas.width, h = wordsSize[1] / canvas.height;
+    gl.uniform4f(programs.sky.at.place, left / canvas.width, 1 - top / canvas.height - h, w, h);
     return 1;
   }
 
@@ -426,10 +455,19 @@ const stage = (() => {
 
   function frame(now) {
     if (asleep) return;
-    const gap = Math.min(.05, (now - last) / 1000 || .016);
-    if (last && now - last > 30 && now - last < 400) slow++; else if (slow > 0) slow -= .5;
-    if (slow > 45 && quality > .6) { quality -= .25; slow = 0; }
+    // Judge speed once the page has settled, and try the better level again if things calm down.
+    const passed = now - last;
+    started ||= now;
+    if (last && now - started > 2500 && passed < 1000) {
+      if (passed > 36) { slow++; quick = 0; } else { slow = Math.max(0, slow - .5); quick++; }
+      if (slow > 60 && level < levels.length - 1) { level++; slow = 0; }
+      if (quick > 900 && level && climbs < 2) { level--; climbs++; quick = 0; }
+    }
     last = now;
+    // Nothing is happening: every other frame is enough.
+    if (resting && now - stirred > 1200 && drawn && (skipped = !skipped)) return requestAnimationFrame(frame);
+    const gap = Math.min(.05, (now - drawn) / 1000 || .016);
+    drawn = now;
     clock += gap;
     resize();
     const calm = still.matches, soft = rate => calm ? 1 : 1 - Math.exp(-gap * rate);
@@ -453,8 +491,11 @@ const stage = (() => {
       beam.at = calm ? 1 : Math.min(1, beam.at + gap * 4.2);
       if (before <= .5 && beam.at > .5) { beam.landed = clock; stage.onland?.(beam.result); }
     }
+    resting = !beams.some(pair => pair.some(beam => beam.result && beam.at < 1));
     targets(next).forEach((goal, index) => {
-      const pane = panes[index], quick = soft(jumped && pane.fade < .05 ? 99 : 11);
+      const pane = panes[index];
+      if (["x", "y", "z", "s", "fade", "ry", "burst"].some(key => Math.abs(pane[key] - goal[key]) > .004)) resting = false;
+      const quick = soft(jumped && pane.fade < .05 ? 99 : 11);
       for (const key of ["x", "y", "z", "s"]) pane[key] = lerp(pane[key], goal[key], next?.layout !== "flight" && pane.scroll !== scrollY && key === "y" ? 1 : quick);
       pane.scroll = scrollY;
       pane.ry = lerp(pane.ry, goal.ry, soft(8));
@@ -463,6 +504,7 @@ const stage = (() => {
       pane.lit = lerp(pane.lit, goal.lit, soft(8));
       // Glass breaks fast and heals slowly.
       pane.burst = lerp(pane.burst, goal.burst, soft(goal.burst > pane.burst ? 13 : 3.4));
+      if (!goal.burst && pane.burst < .006) pane.burst = 0;
       if (goal.burst > .1 && !pane.cracked) { pane.cracked = true; if (next && next.layout !== "row") stage.onland?.("F"); }
       if (!goal.burst) pane.cracked = false;
       const position = Math.min(6, index + 1), result = next?.result?.(position) || "P", key = [next?.day?.() || "monday", index === 5 && mended ? "P" : result, fontsReady].join();
@@ -475,6 +517,7 @@ const stage = (() => {
 
   function draw(item) {
     const {eye, view} = camera();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
     gl.viewport(0, 0, canvas.width, canvas.height);
     let use = programs.sky;
     gl.useProgram(use.program);
@@ -494,8 +537,8 @@ const stage = (() => {
     for (const pane of order) {
       const {index} = pane, sheetFor = index === 6 ? pane : panes[index];
       if (row && index < 6) drawBeam(view, index, false, step, pane.fade);
+      capture(...reach(view, pane));
       gl.bindTexture(gl.TEXTURE_2D, behind);
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, canvas.width, canvas.height);
       use = programs.glass;
       gl.useProgram(use.program);
       const c = Math.cos(pane.ry), s = Math.sin(pane.ry), k = pane.s;
@@ -524,6 +567,23 @@ const stage = (() => {
       gl.disable(gl.DEPTH_TEST);
       if (row && index < 6) drawBeam(view, index, true, step, pane.fade);
     }
+    capture(0, 0, canvas.width, canvas.height);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, flat);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    gl.blitFramebuffer(0, 0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  // The part of the canvas a sheet can cover or bend, with room for flying pieces.
+  function reach(view, pane) {
+    const c = Math.cos(pane.ry) * pane.s, s = Math.sin(pane.ry) * pane.s, grow = .7 + pane.burst * 1.4, edge = [1, 1, -1, -1];
+    for (const x of [-grow, grow]) for (const y of [-grow * .75, grow * .75]) for (const z of [-.05, .1 + pane.burst * 1.3]) {
+      const p = [pane.x + x * 1.25 * c + z * s, pane.y + y * pane.s, pane.z - x * 1.25 * s + z * c];
+      const v = [0, 1, 3].map(row => view[row] * p[0] + view[4 + row] * p[1] + view[8 + row] * p[2] + view[12 + row]);
+      if (v[2] < .1) return [0, 0, canvas.width, canvas.height];
+      edge[0] = Math.min(edge[0], v[0] / v[2]); edge[1] = Math.min(edge[1], v[1] / v[2]); edge[2] = Math.max(edge[2], v[0] / v[2]); edge[3] = Math.max(edge[3], v[1] / v[2]);
+    }
+    return edge.map((value, at) => Math.round(Math.min(1, Math.max(0, value / 2 + .5 + (at < 2 ? -.07 : .07))) * (at % 2 ? canvas.height : canvas.width)));
   }
 
   /* Controls are lenses in the same glass. Each one bends whatever the scene draws behind it. */
@@ -539,7 +599,6 @@ const stage = (() => {
       if (!begun) {
         begun = true;
         gl.bindTexture(gl.TEXTURE_2D, behind);
-        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, canvas.width, canvas.height);
         gl.useProgram(use.program);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -592,9 +651,10 @@ const stage = (() => {
     if (!asleep) requestAnimationFrame(frame);
   }
 
-  addEventListener("pointermove", event => { pointer.x = event.clientX / innerWidth * 2 - 1; pointer.y = 1 - event.clientY / innerHeight * 2; }, {passive: true});
+  addEventListener("pointermove", event => { pointer.x = event.clientX / (width || 1) * 2 - 1; pointer.y = 1 - event.clientY / (height || 1) * 2; }, {passive: true});
+  for (const name of ["pointermove", "pointerdown", "scroll", "keydown", "input"]) addEventListener(name, () => { stirred = performance.now(); }, {passive: true, capture: true});
   document.addEventListener("visibilitychange", wake);
-  canvas.addEventListener("webglcontextlost", () => { asleep = true; canvas.hidden = true; document.documentElement.classList.remove("glass"); });
+  canvas.addEventListener("webglcontextlost", () => { asleep = true; canvas.hidden = true; document.documentElement.classList.remove("glass", "soft"); });
   document.documentElement.classList.add("glass");
   heading = document.querySelector("[data-glass]");
   Promise.all(["800 extra-condensed 60px Archivo", "600 30px Archivo"].map(font => document.fonts.load(font))).catch(() => {}).then(() => { fontsReady = true; headingKey = ""; });

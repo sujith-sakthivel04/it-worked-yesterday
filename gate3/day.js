@@ -643,11 +643,15 @@ function openMenu() {
   here.focus();
   pointAt(here);
 }
+let pointed;
+// The hovered word grows, and the glass around it grows with it.
+const grown = window.ResizeObserver && new ResizeObserver(() => { if (pointed && el("menu").open) el("menu-lens").style.width = pointed.offsetWidth + 40 + "px"; });
 function pointAt(item) {
   const style = el("menu-lens").style, spot = item.offsetParent.getBoundingClientRect();
   style.left = spot.left + item.offsetLeft - 20 + "px";
   style.top = spot.top + item.offsetTop - 1 + "px";
-  style.width = item.offsetWidth * 1.3 + 30 + "px";
+  pointed = item;
+  style.width = item.offsetWidth + 40 + "px";
   style.height = item.offsetHeight + 4 + "px";
   stage.peek(Number(item.dataset.light));
   document.body.dataset.sky = Number(item.dataset.light) > 6 ? "night" : "day";
@@ -770,7 +774,7 @@ stage.scene(el("solve-slot"), {layout: "row", sky: 7, day: () => solving.item?.d
   return seen.length ? seen.includes("F") ? "F" : "P" : "-"; }});
 stage.scene(el("fly-slot"), {layout: "flight", sky: () => { const {hour, turn} = flight(); return turn > .12 ? 7 : hour; }, day: () => "monday",
   result: position => position > 2 ? "F" : "P", flight});
-stage.scene(el("dawn-slot"), {layout: "stack", sky: () => dawnLight() ? 2 : 7, day: () => "monday", result: () => "P"});
+stage.scene(el("dawn-slot"), {layout: "stack", sky: () => dawnLight() ? 2.7 : 7, day: () => "monday", result: () => "P"});
 stage.scene(el("case-slot"), {layout: "row", sky: 7, day: () => hooks.day || "monday", result: position => hooks.lane?.[position - 1] || "-"});
 setHour(6);
 openingShot();
@@ -807,6 +811,7 @@ el("chapters").replaceChildren(...CHAPTERS.map(([id, name, light]) => {
   link.href = "#" + id;
   Object.assign(link.dataset, {id, light});
   link.onclick = event => { event.preventDefault(); el("menu").close(); go(id); };
+  grown?.observe(link);
   link.onpointerenter = link.onfocus = () => pointAt(link);
   return link;
 }));
@@ -837,7 +842,7 @@ document.addEventListener("keydown", event => {
 });
 // The closing stack turns by hand, and a loupe follows the mouse over a row of glass.
 el("dawn-slot").addEventListener("pointerdown", event => {
-  const slot = el("dawn-slot"), start = event.clientX, from = slot.turned ?? -.62;
+  const slot = el("dawn-slot"), start = event.clientX, from = slot.turned ?? -.78;
   slot.setPointerCapture(event.pointerId);
   slot.onpointermove = next => { slot.turned = stage.turn(from + (next.clientX - start) / 260); };
   slot.onpointerup = slot.onpointercancel = () => { slot.onpointermove = null; };
@@ -874,7 +879,14 @@ function fillSwitches() {
 }
 fillSwitches();
 renderHistory();
-request("/api/measured").then(value => { measured = value; renderTry(); newCase(); renderGame(); renderScore(); follow(); }).catch(() => {
+request("/api/measured").then(value => { measured = value; renderTry(); newCase(); renderGame(); renderScore(); follow();
+  // A link to a chapter only lands in the right place once the page has its full height.
+  const chapter = CHAPTERS.find(([id]) => "#" + id === location.hash);
+  if (chapter && screen === "start") {
+    history.replaceState(null, "", location.pathname + location.search);
+    scrollTo({top: el(chapter[0]).offsetTop, behavior: "instant"});
+  }
+}).catch(() => {
   for (const id of ["try", "solve", "guess", "results"]) el(id).hidden = true;
 });
 const linked = /^#case=([0-9a-f]{40})$/.exec(location.hash);
