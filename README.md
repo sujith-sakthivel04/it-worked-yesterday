@@ -70,16 +70,22 @@ During a case, the page shows the steps, output and timings from each temporary 
 |---|---|
 | Synthetic local cases | 20 of 20 correct, including 4 expected “not sure” results. 8 fixes passed. |
 | Held-out local cases | 8 of 8 correct. 3 fixes passed. Both local sets used a stand-in for the AI. |
-| Live cases on Fly | 10 of 11 reached the expected result. 9 cases ended with a proven fix, 1 found the cause but no working fix, and 1 stopped before testing when a Box reply could not be verified. A separate setup stopped at the Box check. |
+| Live cases on Fly | 13 of 14 reached the expected result. 12 cases ended with a proven fix, 1 found the cause but no working fix, and 1 stopped before testing when a Box reply could not be verified. A separate setup stopped at the Box check. |
 | Rollback to the latest copy that worked with its own reply | Today's reply worked in 6, failed in 11, and was unknown or had no qualifying copy in 3. A copy that accepted today's reply was found in 10 cases. |
 | App history only | 3 right, 5 wrong, 12 unable to answer. |
 | AI reading only the difference, run 2 | 1 right, 6 unsure when an answer was expected, 13 confidently wrong, 0 without an answer. |
 
-The first seven live cases ran on 29 December. All of their verdicts came from Monday with a number reply. Four more ran on 30 December with the current version:
+The first seven live cases ran on 29 December. All of their verdicts came from Monday with a number reply. Four more ran on 30 December:
 
 - **Early warning, 2:10.** Monday still worked. The agent found that a number in the reply would break it, traced that to the 11:30 library upgrade and proved a fix.
 - **Remembered fix, 1:40 and 1:53.** Monday broke with a number reply in two cases. Both times the agent found the fix from the early warning case in Box, and it passed every check again.
 - **Tuesday, 2:01.** The visitor's own change was the cause. The first fix failed and was rejected. The second passed every check.
+
+Three ran on 31 December, on a site that could also put a fix in and take it out:
+
+- **Approve, then undo.** After an early warning, the fix went into one more copy of today. Undo put every file back as it was.
+- **Approve, then keep.** On Tuesday the agent fixed the visitor's own setting. The guard then tried three likely replies on the new version by itself.
+- **A renamed field, 1:58.** The visitor wrote the whole reply, with `rate` renamed to `price` and the reference as a number. An earlier fix failed and was rejected. A later one passed every check.
 
 These are only a few runs, so the times are examples. [Full evaluation, including the first AI run](eval/RESULTS.md)
 

@@ -10,6 +10,8 @@ const stage = (() => {
   try { gl = canvas.getContext("webgl2", {antialias: false, depth: false, alpha: false, powerPreference: "high-performance"}); } catch { /* The page works without it. */ }
   if (!gl) { canvas.hidden = true; return quiet; }
 
+  const chip = (() => { try { const more = gl.getExtension("WEBGL_debug_renderer_info"); return String(gl.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch { return ""; } })();
+  const software = /swiftshader|llvmpipe|basic render|software/i.test(chip);
   /* Moods: top, middle, bottom, light position, light colour, ink colour, then how much sea, curtain and streak.
      The first six are the hours of the day. The rest belong to one chapter each. */
   const rgb = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255);
@@ -93,28 +95,29 @@ const stage = (() => {
         vec2 w=(gl_FragCoord.xy/pixels-place.xy)/place.zw; if(hide>0.&&w.x>0.&&w.y>0.&&w.x<1.&&w.y<1.) a*=1.-texture(words,vec2(w.x,1.-w.y)).a*hide;
         color=vec4(mix(light,ink,step(.5,lane)*.7)*a,a); }`),
     glass: make(common + `
-      in vec3 spot; in vec2 uv; in vec2 heart; in vec3 normal; in vec2 kind;
-      uniform mat4 view,model; uniform float burst; uniform vec2 hit; uniform vec2 size;
-      centroid out vec2 tex; out vec3 face; out float edge; out vec3 seen; flat out float piece;
+      in vec3 spot; in vec2 uv; in vec2 heart; in vec3 normal; in vec4 kind;
+      uniform mat4 view,model; uniform float burst,time; uniform vec2 hit; uniform vec2 size;
+      centroid out vec2 tex; out vec3 face; out float edge; out vec3 seen; out vec2 cell; flat out float piece;
       vec3 spin(vec3 v,vec3 k,float a){ return v*cos(a)+cross(k,v)*sin(a)+k*dot(k,v)*(1.-cos(a)); }
       void main(){
         vec2 off=heart-hit; float far=length(off); float pull=burst*exp(-far*1.5);
         vec2 way=off/max(far,.02); float r=kind.y;
-        vec3 k=normalize(vec3(way.y+r-.5,-way.x,.4*r)); float turn=pull*(r-.5)*2.6;
+        vec3 k=normalize(vec3(way.y+r-.5,-way.x,.4*r)); float turn=pull*(r-.5)*2.6+sin(time*(.7+r)+r*40.)*.16*pull;
         vec3 local=spot-vec3(heart,0.);
         vec3 p=spin(local*(1.-.10*min(burst,1.)*exp(-far*.6)),k,turn)+vec3(heart,0.);
         p+=vec3(way*pull*(.12+.34*r),pull*(r*1.15-.12));
-        tex=uv; face=mat3(model)*spin(normal,k,turn); edge=kind.x; piece=r;
+        tex=uv; face=mat3(model)*spin(normal,k,turn); edge=kind.x; piece=r; cell=kind.zw;
         vec4 w=model*vec4(p*vec3(size,1.),1.); seen=w.xyz; gl_Position=view*w; }`, common + `
-      centroid in vec2 tex; in vec3 face; in float edge; in vec3 seen; flat in float piece; out vec4 color;
+      centroid in vec2 tex; in vec3 face; in float edge; in vec3 seen; in vec2 cell; flat in float piece; out vec4 color;
       uniform sampler2D behind,screen; uniform vec2 pixels; uniform vec3 eye,light,high; uniform float fade,burst,lit,plain,show; uniform vec2 size;
       void main(){
-        if(edge>1.5&&edge<2.5&&burst<.004) discard;
         vec2 at=gl_FragCoord.xy/pixels; vec3 n=normalize(face), v=normalize(eye-seen); if(dot(n,v)<0.) n=-n;
         vec2 rim=min(tex,1.-tex)*size; float e=min(rim.x,rim.y);
         vec2 lean=vec2(rim.x<rim.y?sign(tex.x-.5):0.,rim.x<rim.y?0.:sign(tex.y-.5))*smoothstep(.07,0.,e);
         vec2 bend=lean*.034+n.xy*vec2(.012,.03)+(piece-.5)*.03*min(burst*3.,1.); bend*=1.-.75*plain;
-        vec3 c; c.r=texture(behind,at-bend*.90).r; c.g=texture(behind,at-bend).g; c.b=texture(behind,at-bend*1.12).b;
+        // Broken glass splits colours more, and every piece catches the light on its own.
+        float torn=min(burst*5.,1.);
+        vec3 c; c.r=texture(behind,at-bend*(.90-.22*torn)).r; c.g=texture(behind,at-bend).g; c.b=texture(behind,at-bend*(1.12+.26*torn)).b;
         float shine=pow(1.-max(dot(n,v),0.),3.);
         c=mix(c,high,clamp(.07+shine*.5,0.,.6)*(1.-.6*plain));
         float sheen=tex.x*.8+tex.y*.45+eye.x*.35; float room=1.-.6*dot(c,vec3(.3333)); c+=light*room*(.10*smoothstep(.12,0.,abs(sheen-.62))+.05*smoothstep(.05,0.,abs(sheen-.82)));
@@ -122,11 +125,20 @@ const stage = (() => {
         if(edge<1.5){ if(plain<.5){ vec4 s=texture(screen,vec2(tex.x,1.-tex.y),-.7); s*=show; c=c*(1.-s.a)+s.rgb*(edge<.5?1.:.6); } }
         else c=mix(c,mix(high,vec3(1.),.6),edge>2.5?.5:.30);
         c+=light*lit*(.10*(1.-plain)+.03+.7*smoothstep(.02,0.,e));
+        if(torn>0.&&plain<.5){
+          c*=1.+(piece-.5)*.34*torn;
+          vec2 gone=min(cell,1.-cell)/max(fwidth(cell),1e-4); float cut=smoothstep(2.1,.3,min(gone.x,gone.y));
+          float glint=pow(max(dot(n,normalize(v+vec3(-.42,.66,.5))),0.),42.);
+          c+=mix(light,vec3(1.),.55)*torn*(edge<1.5?cut*(.22+.6*piece):.12); c+=light*glint*torn*(.25+.75*piece); }
         color=vec4(mix(texture(behind,at).rgb,c,fade),1.); }`),
+    /* Lays the smoothed sheets over the page's picture. */
+    lay: make(`#version 300 es
+      in vec2 at; uniform vec4 part; void main(){ gl_Position=vec4(mix(part.xy,part.zw,at*.5+.5)*2.-1.,0.,1.); }`, common + `
+      out vec4 color; uniform sampler2D sheets; void main(){ color=texelFetch(sheets,ivec2(gl_FragCoord.xy),0); }`),
     /* Controls: a box of glass, a drop that melts into it, liquid inside, and cracks that heal. */
     lens: make(`#version 300 es
-      in vec2 at; uniform vec4 box; uniform vec2 pixels; uniform float spare; out vec2 spot;
-      void main(){ spot=at*(box.zw+2.+spare); vec2 p=box.xy+spot; gl_Position=vec4(p/pixels*2.-1.,0.,1.); }`, common + `
+      in vec2 at; uniform vec4 box; uniform vec2 pixels; uniform float extra; out vec2 spot;
+      void main(){ spot=at*(box.zw+2.+extra); vec2 p=box.xy+spot; gl_Position=vec4(p/pixels*2.-1.,0.,1.); }`, common + `
       in vec2 spot; out vec4 color; uniform sampler2D behind; uniform vec4 box; uniform vec2 pixels,point,press; uniform vec3 tone,light,drop;
       uniform float corner,fill,tilt,stirred,hover,age,unit,zoom,time;
       float shape(vec2 p){ vec2 q=abs(p)-box.zw+corner; float d=length(max(q,0.))+min(max(q.x,q.y),0.)-corner;
@@ -159,11 +171,27 @@ const stage = (() => {
         color=vec4(c*a,a); }`),
     beam: make(`#version 300 es
       in vec4 spot; out vec2 uv; void main(){ uv=spot.zw; gl_Position=vec4(spot.xy,0.,1.); }`, common + `
-      in vec2 uv; out vec4 color; uniform vec3 tint; uniform float time,power,round,dash;
-      void main(){ float d=round>.5?length(uv):abs(uv.y);
-        float core=exp(-d*d*(round>.5?26.:90.)), halo=exp(-d*d*7.)*(1.-smoothstep(.8,1.,d));
-        float run=.86+.14*sin(uv.x*9.-time*9.); if(dash>.5) run*=step(.5,fract(uv.x*2.5-time*.6));
-        vec3 c=(tint*halo*.75+vec3(1.)*core)*run*power; color=vec4(c,(core+halo*.35)*power*run); }`)
+      in vec2 uv; out vec4 color; uniform vec3 tint; uniform float time,power,round,dash,head,born,age,broke;
+      float grain(float x){ float i=floor(x),f=fract(x); f=f*f*(3.-2.*f); return mix(hash(vec2(i,3.)),hash(vec2(i+1.,3.)),f); }
+      void main(){
+        if(round<.5){ // A white-hot thread inside a wide soft glow, with light running along it.
+          float d=abs(uv.y), soft=(1.-d*d)*(1.-d*d);
+          float flow=.72+.38*grain(uv.x*2.2-time*7.)+.2*grain(uv.x*6.-time*15.), pulse=exp(-pow((fract(uv.x*.16-time*.42)-.5)*9.,2.));
+          float tip=exp(-pow(max(head-uv.x,0.)*3.2,2.));
+          float thread=exp(-d*d*(900.-420.*max(pulse,tip))), body=exp(-d*d*70.), halo=soft/(1.+d*d*42.);
+          float on=smoothstep(0.,.5,uv.x-born); on*=dash>.5?smoothstep(.42,.5,abs(fract(uv.x*1.6-time*.5)-.5)+.18):1.;
+          vec3 c=(vec3(1.)*thread*(1.+.5*pulse)+tint*body*(.85*flow+.4*pulse)+tint*tint*halo*(.42*flow+.34*pulse+.6*tip))*power*on;
+          color=vec4(c,min(1.,thread*.9+body*.25)*power*on); return; }
+        // Where it lands: a flash, a ring, and sparks if the glass gave way.
+        float r=length(uv), edge=1.-smoothstep(.72,1.,r), hit=exp(-age*5.);
+        float glow=exp(-r*r*260.)+exp(-r*11.)*(.16+.9*hit), star=exp(-abs(uv.y)*46.)*exp(-abs(uv.x)*5.)*(.30+.8*hit)+exp(-abs(uv.x)*70.)*exp(-abs(uv.y)*9.)*(.16+.5*hit);
+        float ring=exp(-pow((r-.08-age*1.5)*17.,2.))*exp(-age*5.);
+        vec3 c=vec3(1.)*glow*.6+tint*(star+glow+ring*.7);
+        if(broke>.5&&age<2.6) for(int k=0;k<2;k++){ // Sparks slow down, sink and go out.
+          float turn=(atan(uv.y+age*age*.05,uv.x)/6.28319+.5)*(k==0?26.:17.), id=floor(turn)+float(k)*40.; float h=hash(vec2(id,2.)), go=(1.-exp(-age*(2.2+2.*h)))*(.22+.72*hash(vec2(id,8.)));
+          float across=abs(fract(turn)-.3-.4*h)*6.28319*r/(k==0?26.:17.);
+          c+=mix(tint,vec3(1.),.6)*smoothstep(.011,.002,across)*smoothstep(.13*exp(-age*2.)+.02,0.,abs(r-go))*exp(-age*(1.4+1.6*h))*1.5; }
+        color=vec4(c*edge*power,min(1.,glow)*.5*edge*power); }`)
   };
 
   function make(vertex, fragment) {
@@ -189,34 +217,37 @@ const stage = (() => {
   let seed = 7;
   const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
   const hit = [.04, -.135], thick = .012;
+  let whole = 0;
   function sheet() {
     const corners = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([x, y]) => Math.atan2(y * .5 - hit[1], x * .5 - hit[0]));
     const angles = [...corners];
-    for (let i = 0; i < 15; i++) angles.push(-Math.PI + (i + random() * .7) / 15 * Math.PI * 2);
+    for (let i = 0; i < 19; i++) angles.push(-Math.PI + (i + random() * .7) / 19 * Math.PI * 2);
     angles.sort((a, b) => a - b);
-    const rings = [0, .10, .24, .44, .70, 1];
+    const rings = [0, .07, .17, .31, .5, .74, 1], last = rings.length - 1;
     const grid = rings.map((ring, r) => angles.map(angle => {
-      const swing = r && r < 5 ? angle + (random() - .5) * .16 : angle;
+      const swing = r && r < last ? angle + (random() - .5) * .16 : angle;
       const [x, y] = [Math.cos(swing), Math.sin(swing)];
       const reach = Math.min(x > 0 ? (.5 - hit[0]) / x : x < 0 ? (-.5 - hit[0]) / x : 9, y > 0 ? (.5 - hit[1]) / y : y < 0 ? (-.5 - hit[1]) / y : 9);
-      const amount = r && r < 5 ? ring * (.82 + random() * .36) : ring;
+      const amount = r && r < last ? ring * (.82 + random() * .36) : ring;
       return [hit[0] + x * reach * Math.min(amount, 1), hit[1] + y * reach * Math.min(amount, 1)];
     }));
-    const data = [];
-    const point = (p, z, heart, normal, kind, piece) => data.push(p[0], p[1], z, p[0] + .5, p[1] + .5, ...heart, ...normal, kind, piece);
-    for (let r = 0; r < 5; r++) for (let a = 0; a < angles.length; a++) {
+    // Faces first, then the outer rim: a whole sheet needs nothing else. The inside only shows once it breaks.
+    const faces = [], rim = [], inside = [], corner = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const point = (list, p, z, heart, normal, kind, piece, at = [.5, .5]) => list.push(p[0], p[1], z, p[0] + .5, p[1] + .5, ...heart, ...normal, kind, piece, ...at);
+    for (let r = 0; r < last; r++) for (let a = 0; a < angles.length; a++) {
       const next = (a + 1) % angles.length;
       const cell = [grid[r][a], grid[r + 1][a], grid[r + 1][next], grid[r][next]];
       const heart = [0, 1].map(axis => cell.reduce((sum, p) => sum + p[axis], 0) / 4), piece = random();
-      for (const [z, n, kind] of [[-thick, -1, 1], [thick, 1, 0]])
-        for (const i of [0, 1, 2, 0, 2, 3]) point(cell[i], z, heart, [0, 0, n], kind, piece);
+      for (const i of [0, 1, 2, 0, 2, 3]) point(faces, cell[i], thick, heart, [0, 0, 1], 0, piece, corner[i]);
+      for (const i of [0, 1, 2, 0, 2, 3]) point(inside, cell[i], -thick, heart, [0, 0, -1], 1, piece, corner[i]);
       for (let i = 0; i < 4; i++) {
         const p = cell[i], q = cell[(i + 1) % 4], dx = q[0] - p[0], dy = q[1] - p[1], long = Math.hypot(dx, dy) || 1;
-        const normal = [dy / long, -dx / long, 0], kind = r === 4 && i === 1 ? 3 : 2;
-        for (const [s, z] of [[p, -thick], [q, -thick], [q, thick], [p, -thick], [q, thick], [p, thick]]) point(s, z, heart, normal, kind, piece);
+        const normal = [dy / long, -dx / long, 0], outer = r === last - 1 && i === 1;
+        for (const [s, z] of [[p, -thick], [q, -thick], [q, thick], [p, -thick], [q, thick], [p, thick]]) point(outer ? rim : inside, s, z, heart, normal, outer ? 3 : 2, piece);
       }
     }
-    return new Float32Array(data);
+    whole = (faces.length + rim.length) / 14;
+    return new Float32Array([...faces, ...rim, ...inside]);
   }
 
   function array(data, parts, usage = gl.STATIC_DRAW) {
@@ -234,7 +265,7 @@ const stage = (() => {
     return {vao, buffer, count: data.length * 4 / stride};
   }
   const screenQuad = array(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), [2]);
-  const glass = array(sheet(), [3, 2, 2, 3, 2]);
+  const glass = array(sheet(), [3, 2, 2, 3, 4]);
   const ribbon = array(new Float32Array(16), [4], gl.DYNAMIC_DRAW);
 
   function texture(mips) {
@@ -251,7 +282,7 @@ const stage = (() => {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
     gl.generateMipmap(gl.TEXTURE_2D);
-    if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+    if (sharp && !software) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 4);
   }
   const behind = texture(false), words = texture(false);
   /* Air: two small maps that take turns, and a half-size painting of the sky. */
@@ -270,13 +301,13 @@ const stage = (() => {
   const bits = array(new Float32Array(Array.from({length: 120 * 4}, random)), [4]);
   gl.vertexAttribDivisor(0, 1);
   const signs = texture(true);
-  // The scene is drawn smooth-edged off screen. Only the part a sheet covers is copied for it to bend.
-  const scene = gl.createFramebuffer(), flat = gl.createFramebuffer(), paintBuffer = gl.createRenderbuffer(), depthBuffer = gl.createRenderbuffer();
-  function capture(x0, y0, x1, y1) {
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flat);
-    gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
+  /* The page's picture is drawn straight to the screen, once. Only the sheets go through a smoothing buffer,
+     and only the part a sheet or a control covers is copied for it to bend. */
+  const smoothing = gl.createFramebuffer(), flat = gl.createFramebuffer(), paintBuffer = gl.createRenderbuffer(), depthBuffer = gl.createRenderbuffer(), sheets = texture(false);
+  function capture([x0, y0, x1, y1]) {
+    if (x1 <= x0 || y1 <= y0) return;
+    gl.bindTexture(gl.TEXTURE_2D, behind);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x0, y0, x0, y0, x1 - x0, y1 - y0);
   }
 
   /* What is on each screen */
@@ -331,8 +362,8 @@ const stage = (() => {
   const beams = Array.from({length: 6}, () => [{result: null, at: 0, wait: 0}, {result: null, at: 0, wait: 0}]);
   const pointer = {x: 0, y: 0, sx: 0, sy: 0};
   let scenes = [], hour = 6, shownHour = 6, mended = false, opened = 0, focused = 0, spin = -.78, peeked = null, mood = null, before = skies[5], after = skies[5], pour = 1, from = 1, toned = 6, drift = 0, seenScroll = scrollY, rush = 0, stir = [.5, .5, 0, 0], was = [.5, .5], press = [0, 0, 0], clear = 1, loose = 1, lensTime = 0, lenses = [];
-  let sky = [...skies[5]], ratio = 1, width = 0, height = 0, density = 1, level = 0, last = 0, drawn = 0, started = 0, stirred = 0, resting = false, skipped = false, clock = 0, asleep = true, heading, headingKey = "", wordsSize = [1, 1], headingPlace = [0, 0, 1, 1];
-  let plainTitle = false, fontsReady = false, current = null;
+  let sky = [...skies[5]], ratio = 1, width = 0, height = 0, density = 1, level = 0, last = 0, drawn = 0, started = 0, stirred = 0, resting = false, clock = 0, asleep = true, heading, headingKey = "", wordsSize = [1, 1], headingPlace = [0, 0, 1, 1];
+  let plainTitle = false, coarse = false, busy = false, turnFor = 0, fontsReady = false, current = null;
 
   const lerp = (a, b, t) => a + (b - a) * t;
   function multiply(a, b) {
@@ -354,16 +385,28 @@ const stage = (() => {
     return {eye, view: multiply(project, look)};
   }
 
+  /* The picture is a little taller than the window and rides along with the page, so what is on it can't lag behind the words.
+     Every place is measured from the top of the picture. */
+  const spare = 64;
+  const boxOf = element => { const {left, right, top, bottom, width: w, height: h} = element.getBoundingClientRect(); return {left, right, top: top + spare, bottom: bottom + spare, width: w, height: h}; };
+  let held = null;
+  function follow(item) {
+    // Parts that stay put while the page scrolls need a picture that stays put too.
+    const stays = item && (item.layout === "flight" || item.layout === "stack") && getComputedStyle(item.element.parentElement).position === "sticky" &&
+      Math.abs(item.element.parentElement.getBoundingClientRect().top) < 1;
+    if (stays !== held) { held = stays; canvas.classList.toggle("held", Boolean(stays)); }
+    canvas.style.transform = stays ? "none" : `translate3d(0, ${scrollY - spare}px, 0)`;
+  }
   /* A page element becomes a place in the scene. */
   function placeOf(element) {
-    const box = element.getBoundingClientRect(), scale = tall / height;
+    const box = boxOf(element), scale = tall / height;
     return {x: (box.left + box.width / 2 - width / 2) * scale, y: (height / 2 - box.top - box.height / 2) * scale, w: box.width * scale, h: box.height * scale, box};
   }
 
   function pickScene() {
     let best = null, nearest = 1;
     for (const item of scenes) {
-      const box = item.element.getBoundingClientRect();
+      const box = boxOf(item.element);
       if (!box.width || box.bottom < 0 || box.top > height) continue;
       const away = Math.abs(box.top + box.height / 2 - height / 2) / height;
       if (away < nearest) { nearest = away; best = item; }
@@ -396,7 +439,8 @@ const stage = (() => {
     for (let i = 0; i < 6; i++) {
       const up = opened === i + 1 || focused === i + 1, x = at.x + (i - 2.5) * step;
       Object.assign(goal[i], {x, y: at.y + (up ? s * .07 : 0), ry: (up ? .42 : .9) - Math.atan2(x, distance), s: s * (up ? 1.08 : 1), z: up ? .25 : 0, fade: 1, lit: opened === i + 1 ? .8 : 0});
-      goal[i].burst = beams[i].some(beam => beam.result === "F" && beam.at > .5) ? .2 : 0;
+      // The hit throws the pieces out, then they settle into a hanging crack.
+      goal[i].burst = Math.max(0, ...beams[i].map(beam => beam.result === "F" && beam.at > .5 ? .2 + (still.matches ? 0 : .3 * Math.exp(-(clock - beam.landed) * 3.2)) : 0));
     }
     if (mended) Object.assign(goal[6], {x: at.x + 2.5 * step - step * .47, y: at.y - .1 * s, z: .02, ry: .5, s: s * .52, fade: 1, lit: 1});
     return goal;
@@ -431,28 +475,26 @@ const stage = (() => {
     });
   }
 
-  /* Levels of effort: smooth edges go first, then size. The title stays sharp at every level.
+  /* Levels of effort: how smooth the edges are, and the most dots drawn for each dot of the page.
      The page times its own frames, steps down within a second when they are late, and remembers what worked. */
-  const levels = [[4, 1], [2, 1], [0, 1], [0, .8], [0, .62], [0, .48]];
-  const chip = (() => { try { const more = gl.getExtension("WEBGL_debug_renderer_info"); return String(gl.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch { return ""; } })();
-  const software = /swiftshader|llvmpipe|basic render|software/i.test(chip);
+  const levels = [[4, 2], [4, 1.5], [2, 1.15], [2, .9], [0, .8], [0, .62]];
   const speed = {times: [], tried: [], locked: false, calmFor: 0, climbs: 0, mean: 0};
   function setLevel(value) {
     level = Math.max(0, Math.min(levels.length - 1, value));
     speed.times = []; speed.calmFor = 0; headingKey = "";
     // Blurring what passes under the floating controls is costly while the whole scene moves.
     document.documentElement.classList.toggle("lite", level > 1);
-    try { localStorage.setItem("iwy.level", String(level)); } catch { /* Optional. */ }
+    try { localStorage.setItem("iwy.effort", String(level)); } catch { /* Optional. */ }
   }
   let known = NaN;
-  try { known = parseInt(localStorage.getItem("iwy.level"), 10); } catch { /* Optional. */ }
-  setLevel(known >= 0 ? known : software ? 5 : /intel|uhd|iris|vega|radeon\(tm\) graphics|mali|adreno/i.test(chip) ? 2 : 1);
+  try { known = parseInt(localStorage.getItem("iwy.effort"), 10); } catch { /* Optional. */ }
+  setLevel(known >= 0 ? known : software ? 4 : /intel|uhd|iris|vega|radeon\(tm\) graphics|mali|adreno/i.test(chip) ? 1 : 0);
   function judge(passed) {
     speed.times.push(passed);
     if (speed.times.length < 40) return;
     const sorted = speed.times.splice(0).sort((a, b) => a - b), mean = speed.mean = sorted.slice(4, 36).reduce((sum, value) => sum + value) / 32;
     if (speed.locked) return;
-    if (mean > 20.5) {
+    if (mean > (software ? 48 : 20.5)) {
       speed.calmFor = 0;
       speed.tried.push([level, mean]);
       // Some browsers hold every page to 30 frames to save power. Drawing less cannot help there.
@@ -467,30 +509,33 @@ const stage = (() => {
   } catch { /* Older browsers round instead. */ }
   function resize() {
     // The canvas stops at the scrollbar, so its own size counts, not the window's.
-    const wide = canvas.clientWidth, high = canvas.clientHeight, ask = devicePixelRatio || 1, [edges, size] = levels[level];
-    const scale = Math.min(1, 2 / ask) * size, full = device && Math.abs(device[0] - wide * ask) < 2 ? device : [Math.round(wide * ask), Math.round(high * ask)];
+    const wide = canvas.clientWidth, high = canvas.clientHeight, ask = devicePixelRatio || 1, [edges, most] = levels[level];
+    const scale = Math.min(1, most / ask), full = device && Math.abs(device[0] - wide * ask) < 2 ? device : [Math.round(wide * ask), Math.round(high * ask)];
     const across = Math.max(1, Math.round(full[0] * scale)), down = Math.max(1, Math.round(full[1] * scale));
     if (wide === width && high === height && across === canvas.width && down === canvas.height && edges === samples) return;
     width = wide; height = high; ratio = width / height; density = across / width; samples = edges;
     canvas.width = across; canvas.height = down;
-    document.documentElement.classList.toggle("soft", size < 1 || plainTitle);
-    gl.bindTexture(gl.TEXTURE_2D, behind);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, across, down, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    document.documentElement.classList.toggle("soft", coarse = plainTitle || density < Math.min(ask, 1.12));
+    for (const [image, format, kind] of [[behind, gl.RGB8, gl.RGB], [sheets, gl.RGBA8, gl.RGBA]]) {
+      gl.bindTexture(gl.TEXTURE_2D, image);
+      gl.texImage2D(gl.TEXTURE_2D, 0, format, across, down, 0, kind, gl.UNSIGNED_BYTE, null);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, flat);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, behind, 0);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
-    const most = Math.min(edges, gl.getParameter(gl.MAX_SAMPLES));
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheets, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, smoothing);
+    const samplesHere = Math.min(edges, gl.getParameter(gl.MAX_SAMPLES));
     for (const [buffer, format, place] of [[paintBuffer, gl.RGBA8, gl.COLOR_ATTACHMENT0], [depthBuffer, gl.DEPTH_COMPONENT16, gl.DEPTH_ATTACHMENT]]) {
       gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, most, format, across, down);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samplesHere, format, across, down);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, place, gl.RENDERBUFFER, buffer);
     }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     headingKey = "";
   }
 
   function drawHeading() {
-    if (!heading || !fontsReady || plainTitle || levels[level][1] < 1) return 0;
-    const box = heading.getBoundingClientRect();
+    if (!heading || !fontsReady || coarse) return 0;
+    const box = boxOf(heading);
     if (box.bottom < 0 || box.top > height || !box.width) return 0;
     const style = getComputedStyle(heading), size = parseFloat(style.fontSize), pad = size * .2;
     const left = Math.round((box.left - pad) * density), top = Math.round((box.top - pad) * density);
@@ -506,12 +551,12 @@ const stage = (() => {
       const lines = heading.querySelectorAll("span");
       // Safari's canvas ignores the font's width. The page's own letters are right there, so use those instead.
       if ([...lines].some(line => Math.abs(g.measureText(line.textContent).width / line.getBoundingClientRect().width - 1) > .06)) {
-        plainTitle = true;
+        plainTitle = coarse = true;
         document.documentElement.classList.add("soft");
         return 0;
       }
       for (const line of lines) {
-        const spot = line.getBoundingClientRect(), m = g.measureText("x");
+        const spot = boxOf(line), m = g.measureText("x");
         g.fillText(line.textContent, spot.left - left / density, spot.top - box.top + pad + (spot.height - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent);
       }
       paint(words, c);
@@ -522,13 +567,15 @@ const stage = (() => {
     return 1;
   }
 
-  function ribbonBetween(view, a, b, wide) {
+  function ribbonBetween(view, a, b, wide, growing, fresh) {
     const put = p => { const v = [0, 1, 3].map(r => view[r] * p[0] + view[4 + r] * p[1] + view[8 + r] * p[2] + view[12 + r]); return [v[0] / v[2], v[1] / v[2]]; };
     const p = put(a), q = put(b), dx = (q[0] - p[0]) * ratio, dy = q[1] - p[1], long = Math.hypot(dx, dy) || 1;
-    const ox = -dy / long * wide / ratio, oy = dx / long * wide, run = long * 4;
+    const ox = -dy / long * wide / ratio, oy = dx / long * wide, start = p[0] * ratio * 4, run = start + long * 4;
     gl.bindVertexArray(ribbon.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, ribbon.buffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array([p[0] - ox, p[1] - oy, 0, -1, q[0] - ox, q[1] - oy, run, -1, p[0] + ox, p[1] + oy, 0, 1, q[0] + ox, q[1] + oy, run, 1]));
+    gl.uniform1f(programs.beam.at.head, growing ? run : 1e4);
+    gl.uniform1f(programs.beam.at.born, fresh ? start : -1e4);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array([p[0] - ox, p[1] - oy, start, -1, q[0] - ox, q[1] - oy, run, -1, p[0] + ox, p[1] + oy, start, 1, q[0] + ox, q[1] + oy, run, 1]));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   function flare(view, a, wide) {
@@ -557,14 +604,15 @@ const stage = (() => {
       gl.uniform1f(use.at.power, power);
       gl.uniform1f(use.at.round, 0);
       gl.uniform1f(use.at.dash, beam.result === "?" ? 1 : 0);
-      const wide = Math.max(.02, .05 * pane.s);
-      if (!half) ribbonBetween(view, [from, y, z], [grown(from, pane.x, beam.at * 2), y, z], wide);
+      const wide = Math.max(.05, .15 * pane.s), age = Math.max(0, clock - (beam.landed ?? -99));
+      if (!half) ribbonBetween(view, [from, y, z], [grown(from, pane.x, beam.at * 2), y, z], wide, beam.at < .5, index && beams[index - 1][lane].result !== "P");
       else {
-        if (beam.result === "P" && beam.at > .5) ribbonBetween(view, [pane.x, y, z], [grown(pane.x, to, beam.at * 2 - 1), y, z], wide);
+        if (beam.result === "P" && beam.at > .5) ribbonBetween(view, [pane.x, y, z], [grown(pane.x, to, beam.at * 2 - 1), y, z], wide, beam.at < 1);
         if (beam.at > .5) {
           gl.uniform1f(use.at.round, 1);
-          const glow = beam.result === "F" ? .13 + .16 * Math.max(0, 1 - (clock - beam.landed) * 1.6) : .07;
-          flare(view, [pane.x, y, z], glow * pane.s);
+          gl.uniform1f(use.at.age, still.matches ? 9 : age);
+          gl.uniform1f(use.at.broke, beam.result === "F" ? 1 : 0);
+          flare(view, [pane.x, y, z], (beam.result === "F" ? .62 : .3) * pane.s);
         }
       }
     }
@@ -573,13 +621,15 @@ const stage = (() => {
 
   function frame(now) {
     if (asleep) return;
+    // Sixty pictures a second at most, and thirty while only the sky is moving. That keeps a laptop cool enough to stay fast.
+    // Without a graphics chip it is half of that. The page still scrolls smoothly, because the picture rides along with it.
+    const passed = now - last, active = !resting || pour < 1 || now - stirred < 1200;
+    if (last && passed < (software ? active ? 28 : 90 : active ? 11 : 30)) return requestAnimationFrame(frame);
     // Judge speed once the page has settled, and try the better level again if things calm down.
-    const passed = now - last;
     started ||= now;
-    if (last && now - started > 700 && passed < 400) judge(passed);
+    if (last && active && busy && now - started > 700 && passed < 400) judge(passed);
+    busy = active;
     last = now;
-    // Nobody has touched the page for a while: every other frame is enough.
-    if (resting && now - stirred > 20000 && drawn && (skipped = !skipped)) return requestAnimationFrame(frame);
     const gap = Math.min(.05, (now - drawn) / 1000 || .016);
     drawn = now;
     clock += gap;
@@ -593,6 +643,7 @@ const stage = (() => {
     current = next || current;
     const light = peeked ?? mood ?? shownHour, low = Math.min(skies.length, Math.floor(light)), mix = light - low;
     const aim = mix ? skies[low - 1].map((value, index) => lerp(value, skies[low][index], mix)) : skies[low - 1];
+    if (light !== toned) document.documentElement.style.backgroundColor = `rgb(${[3, 4, 5].map(at => Math.round((aim[at] * .5 + aim[at + 3] * .5) * 255)).join()})`;
     if (light !== toned && (light > 6 || toned > 6 || Math.abs(light - toned) > 1.2)) {
       // A new chapter pours over the old one from the side you are coming from.
       before = pour > .5 ? after : before;
@@ -628,7 +679,7 @@ const stage = (() => {
       for (const key of ["x", "y", "z", "s"]) pane[key] = lerp(pane[key], goal[key], next?.layout !== "flight" && pane.scroll !== scrollY && key === "y" ? 1 : quick);
       pane.scroll = scrollY;
       pane.ry = lerp(pane.ry, goal.ry, soft(8));
-      pane.fade = lerp(pane.fade, goal.fade, soft(next ? 7 : 5));
+      pane.fade = lerp(pane.fade, goal.fade, soft(next ? 7 : 16));
       pane.show = lerp(pane.show, goal.show, soft(9));
       pane.lit = lerp(pane.lit, goal.lit, soft(8));
       // Glass breaks fast and heals slowly.
@@ -639,6 +690,7 @@ const stage = (() => {
       const position = Math.min(6, index + 1), result = next?.result?.(position) || "P", key = [next?.day?.() || "monday", index === 5 && mended ? "P" : result, fontsReady].join();
       if (index < 6 && next && pane.key !== key && (painted++ < 1 || !drawnOnce)) { pane.key = key; const [d, r] = key.split(","); paint(pane.screen, screenFor(position, d, r)); }
     });
+    follow(next);
     draw(next);
     drawLenses(gap);
     requestAnimationFrame(frame);
@@ -674,6 +726,7 @@ const stage = (() => {
     const ink = drawHeading() * clear, place = headingPlace;
     let use = programs.sky;
     const painting = paintings[ratio < 1 ? 1 : 0];
+    if (level < 2 || pour < 1 || (turnFor ^= 1)) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, painting.frame);
     gl.viewport(0, 0, painting.wide, painting.high);
     gl.useProgram(use.program);
@@ -687,8 +740,10 @@ const stage = (() => {
     gl.uniform1f(use.at.from, from);
     gl.bindVertexArray(screenQuad.vao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
+    gl.bindVertexArray(screenQuad.vao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
     use = programs.back;
     gl.useProgram(use.program);
@@ -725,55 +780,77 @@ const stage = (() => {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(bits.vao);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, width < 700 ? 28 : level > 1 ? 50 : 120);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, width < 700 ? 28 : level > 2 ? 50 : level ? 80 : 120);
     gl.disable(gl.BLEND);
   }
 
   function draw(item) {
     const {eye, view} = camera();
     drawSky();
-    let use;
     const row = item?.layout === "row" && peeked === null, step = row ? item.step || placeOf(item.element).w / 6 : 1;
     const across = panes[3].ry > .3 && item?.layout !== "stack" && peeked === null;
     const order = [...panes].filter(pane => pane.fade > .01).sort((a, b) => across ? a.x - b.x : a.z - b.z);
-    for (const pane of order) {
-      const {index} = pane, sheetFor = index === 6 ? pane : panes[index];
-      if (row && index < 6) drawBeam(view, index, false, step, pane.fade);
-      capture(...reach(view, pane));
-      gl.bindTexture(gl.TEXTURE_2D, behind);
-      use = programs.glass;
-      gl.useProgram(use.program);
-      const c = Math.cos(pane.ry), s = Math.sin(pane.ry), k = pane.s;
-      gl.uniformMatrix4fv(use.at.view, false, view);
+    const together = row ? order.filter(pane => pane.index < 6) : [];
+    if (row) for (const pane of together) drawBeam(view, pane.index, false, step, pane.fade);
+    // Sheets in a row barely overlap, so they share one copy of the picture. Stacked ones each bend the sheets behind them.
+    if (together.length) drawSheets(together, view, eye, across);
+    for (const pane of order) if (!together.includes(pane)) drawSheets([pane], view, eye, across);
+    if (row) for (const pane of together) drawBeam(view, pane.index, true, step, pane.fade);
+  }
+
+  function drawSheets(list, view, eye, across) {
+    const part = list.map(pane => reach(view, pane)).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+    const wide = part[2] - part[0], high = part[3] - part[1];
+    if (wide < 1 || high < 1) return;
+    capture(part);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, smoothing);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(part[0], part[1], wide, high);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    let use = programs.glass;
+    gl.useProgram(use.program);
+    gl.uniformMatrix4fv(use.at.view, false, view);
+    gl.uniform2f(use.at.hit, hit[0], hit[1]);
+    gl.uniform2f(use.at.pixels, canvas.width, canvas.height);
+    gl.uniform3fv(use.at.eye, eye);
+    gl.uniform3f(use.at.light, sky[11], sky[12], sky[13]);
+    gl.uniform3f(use.at.high, lerp(sky[0], 1, .35), lerp(sky[1], 1, .35), lerp(sky[2], 1, .35));
+    gl.uniform1f(use.at.time, still.matches ? 0 : clock);
+    gl.uniform1i(use.at.behind, 0);
+    gl.uniform1i(use.at.screen, 1);
+    gl.bindVertexArray(glass.vao);
+    for (const pane of list) {
+      const {index} = pane, c = Math.cos(pane.ry), s = Math.sin(pane.ry), k = pane.s;
       gl.uniformMatrix4fv(use.at.model, false, new Float32Array([c * k, 0, -s * k, 0, 0, k, 0, 0, s * k, 0, c * k, 0, pane.x, pane.y + (still.matches ? 0 : Math.sin(clock * .7 + index) * .008), pane.z, 1]));
       gl.uniform1f(use.at.burst, pane.burst);
-      gl.uniform2f(use.at.hit, hit[0], hit[1]);
       gl.uniform2f(use.at.size, index === 6 ? (across ? .62 : 1.18) : 1.248, index === 6 ? (across ? 1.1 : .82) : .78);
-      gl.uniform2f(use.at.pixels, canvas.width, canvas.height);
-      gl.uniform3fv(use.at.eye, eye);
-      gl.uniform3f(use.at.light, sky[11], sky[12], sky[13]);
-      gl.uniform3f(use.at.high, lerp(sky[0], 1, .35), lerp(sky[1], 1, .35), lerp(sky[2], 1, .35));
       gl.uniform1f(use.at.fade, Math.min(1, pane.fade));
       gl.uniform1f(use.at.lit, pane.lit);
       gl.uniform1f(use.at.show, pane.show);
       gl.uniform1f(use.at.plain, index === 6 ? 1 : 0);
-      gl.uniform1i(use.at.behind, 0);
-      gl.uniform1i(use.at.screen, 1);
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, sheetFor.screen);
+      gl.bindTexture(gl.TEXTURE_2D, pane.screen);
       gl.activeTexture(gl.TEXTURE0);
-      gl.enable(gl.DEPTH_TEST);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      gl.bindVertexArray(glass.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, glass.count);
-      gl.disable(gl.DEPTH_TEST);
-      if (row && index < 6) drawBeam(view, index, true, step, pane.fade);
+      gl.drawArrays(gl.TRIANGLES, 0, pane.burst > .001 ? glass.count : whole);
     }
-    capture(0, 0, canvas.width, canvas.height);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, flat);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-    gl.blitFramebuffer(0, 0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, smoothing);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flat);
+    gl.blitFramebuffer(...part, ...part, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    use = programs.lay;
+    gl.useProgram(use.program);
+    gl.uniform4f(use.at.part, part[0] / canvas.width, part[1] / canvas.height, part[2] / canvas.width, part[3] / canvas.height);
+    gl.uniform1i(use.at.sheets, 0);
+    gl.bindTexture(gl.TEXTURE_2D, sheets);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(screenQuad.vao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.BLEND);
   }
 
   // The part of the canvas a sheet can cover or bend, with room for flying pieces.
@@ -818,7 +895,7 @@ const stage = (() => {
       gl.uniform1f(use.at.fill, state.fill);
       gl.uniform1f(use.at.tilt, state.tilt || 0);
       gl.uniform1f(use.at.stirred, state.stirred || 0);
-      gl.uniform1f(use.at.spare, melt ? 90 * density : 0);
+      gl.uniform1f(use.at.extra, melt ? 90 * density : 0);
       gl.uniform3f(use.at.drop, (drop.x - box.left - box.width / 2) * density, (box.top + box.height / 2 - drop.y) * density, melt ? state.drop * density : 0);
       gl.uniform1f(use.at.hover, state.hover);
       gl.uniform1f(use.at.zoom, state.zoom || 0);
@@ -833,13 +910,17 @@ const stage = (() => {
     let nearest = null, reach = 78;
     const seen = [];
     for (const item of lenses) {
-      const box = item.getBoundingClientRect();
+      const box = boxOf(item);
       if (!box.width || box.bottom < 0 || box.top > height || box.right < 0 || box.left > width) continue;
       seen.push([item, box]);
       if (!drop.on || still.matches || item.id === "menu-lens" || item.id === "tour") continue;
       const away = Math.hypot(Math.max(box.left - drop.tx, 0, drop.tx - box.right), Math.max(box.top - drop.ty, 0, drop.ty - box.bottom));
       if (away < reach) { reach = away; nearest = item; }
     }
+    // Copy what is under each control before any of them is drawn.
+    const under = (box, more) => capture([box.left - more, height - box.bottom - more, box.right + more, height - box.top + more].map((value, at) => Math.round(Math.min(at % 2 ? canvas.height : canvas.width, Math.max(0, value * density)))));
+    for (const [, box] of seen) under(box, 46);
+    if (loupe.size > .5) under({left: loupe.x - loupe.size, right: loupe.x + loupe.size, top: loupe.y - loupe.size, bottom: loupe.y + loupe.size}, 46);
     for (const [item, box] of seen) {
       let state = lensState.get(item);
       const over = item.matches(mouse.matches ? ":hover, :focus-visible" : ":focus-visible") && !item.disabled, full = item.matches('.primary, .right, [aria-pressed="true"]:not(.sound), :has(> input:checked)');
@@ -870,7 +951,7 @@ const stage = (() => {
   addEventListener("pointerdown", event => {
     const item = event.target.closest?.(lensKinds);
     const state = item && lensState.get(item);
-    if (state) Object.assign(state, {pressed: clock, px: event.clientX, py: event.clientY});
+    if (state) Object.assign(state, {pressed: clock, px: event.clientX, py: event.clientY + spare});
   }, {passive: true});
 
   function wake() {
@@ -882,18 +963,18 @@ const stage = (() => {
   }
 
   addEventListener("pointermove", event => {
-    const mouse = event.pointerType === "mouse", dx = event.clientX - drop.tx, dy = event.clientY - drop.ty;
-    if (!drop.on) { drop.x = event.clientX; drop.y = event.clientY; was = [event.clientX / width, 1 - event.clientY / height]; }
+    const mouse = event.pointerType === "mouse", high = event.clientY + spare, dx = event.clientX - drop.tx, dy = high - drop.ty;
+    if (!drop.on) { drop.x = event.clientX; drop.y = high; was = [event.clientX / width, 1 - high / height]; }
     else {
-      stir = [event.clientX / width, 1 - event.clientY / height, Math.max(-.25, Math.min(.25, stir[2] + dx / width * 3.2)), Math.max(-.25, Math.min(.25, stir[3] - dy / height * 2.4))];
+      stir = [event.clientX / width, 1 - high / height, Math.max(-.25, Math.min(.25, stir[2] + dx / width * 3.2)), Math.max(-.25, Math.min(.25, stir[3] - dy / height * 2.4))];
       if (event.buttons && !event.target.closest?.("input, button, textarea")) press = [stir[0], stir[1], .12];
       drop.speed += dx;
     }
-    Object.assign(drop, {tx: event.clientX, ty: event.clientY, on: mouse});
+    Object.assign(drop, {tx: event.clientX, ty: high, on: mouse});
   }, {passive: true});
-  addEventListener("pointerdown", event => { press = [event.clientX / width, 1 - event.clientY / height, .9]; }, {passive: true});
+  addEventListener("pointerdown", event => { press = [event.clientX / width, 1 - (event.clientY + spare) / height, .9]; }, {passive: true});
   document.documentElement.addEventListener("pointerleave", () => { drop.on = false; });
-  addEventListener("pointermove", event => { pointer.x = event.clientX / (width || 1) * 2 - 1; pointer.y = 1 - event.clientY / (height || 1) * 2; }, {passive: true});
+  addEventListener("pointermove", event => { pointer.x = event.clientX / (width || 1) * 2 - 1; pointer.y = 1 - (event.clientY + spare) / (height || 1) * 2; }, {passive: true});
   for (const name of ["pointermove", "pointerdown", "scroll", "keydown", "input"]) addEventListener(name, () => { stirred = performance.now(); }, {passive: true, capture: true});
   document.addEventListener("visibilitychange", wake);
   canvas.addEventListener("webglcontextlost", () => { asleep = true; canvas.hidden = true; document.documentElement.classList.remove("glass", "soft"); });
@@ -933,7 +1014,7 @@ const stage = (() => {
     peek(value) { peeked = value; },
     /* A chapter's mood, or null while the hour of the day decides. */
     mood(value) { mood = value; },
-    loupe(on, x, y) { if (on && loupe.size < 1) { loupe.x = x; loupe.y = y; } loupe.on = on; if (on) { loupe.tx = x; loupe.ty = y; } },
+    loupe(on, x, y) { y += spare; if (on && loupe.size < 1) { loupe.x = x; loupe.y = y; } loupe.on = on; if (on) { loupe.tx = x; loupe.ty = y; } },
     /* A picture of the glass as it stands, ready for words. */
     photo(target) {
       const out = target.canvas, cut = Math.min(canvas.width / out.width, canvas.height / out.height), high = tall * cut * out.height / canvas.height;
