@@ -4,12 +4,10 @@
 
 Two small changes can break an app together, even when each one is fine alone. It Worked Yesterday is a personal agent that reopens earlier copies of a project on Fly.io Sprites. It finds out whether your change, an outside change or both broke it, then tests a small fix that keeps today's work. This first version works on one demo app.
 
-[demo clip goes here]
-
 ## Try it
 
-- [live link]
-- [recorded backup link]
+- Recorded site, always on: https://sujith-sakthivel04.github.io/it-worked-yesterday/
+- Live site, on real Fly computers: opens on 1 January 2027, and the link will be here
 
 Allow 2 to 3 minutes for the main live case. The number of live cases is limited.
 
