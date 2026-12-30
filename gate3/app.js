@@ -112,6 +112,7 @@ function addOptions() {
     Object.assign(input, {name: "choice", type: "radio", value: choice.id, required: true, checked: index === 0});
     input.addEventListener("change", toggleTyped);
     label.append(input, node("strong", choice.label));
+    if (choice.id === "unchanged") label.append(node("span", "Nothing is broken yet. The agent looks ahead.", "reply-hint"));
     if (choice.reply !== null && choice.id !== "typed") label.append(node("code", JSON.stringify(choice.reply)));
     else if (choice.id === "not_recorded") label.append(node("code", "No reply to replay"));
     el("reply-options").append(label);
@@ -149,11 +150,46 @@ function typedError(message) {
 }
 
 function newJourney(info = {}) {
-  return {info, cells: [], fixed: [], lanes: new Map(), notes: [], cursor: 0, opened: 0, state: "LISTENING"};
+  return {info, cells: [], fixed: [], lanes: new Map(), ahead: new Map(), machine: [], notes: [], cursor: 0, opened: 0, state: "LISTENING"};
 }
 
 function note(journey, voice, text) {
   journey.notes.push({voice, text});
+}
+
+/* When the agent looks ahead, the second lane shows the later reply that matters most. */
+function laneResult(journey, lane, position) {
+  if (lane === "today" && journey.ahead.size) return journey.ahead.get(leading(journey))?.at.get(position);
+  return journey.lanes.get(position + ":" + lane)?.result;
+}
+function leading(journey) {
+  if (journey.leading) return journey.leading;
+  return [...journey.ahead].find(([, row]) => row.at.get(6) === "F")?.[0] || journey.ahead.keys().next().value;
+}
+const lower = text => text.charAt(0).toLowerCase() + text.slice(1);
+const named = items => items.length < 2 ? items.join("") : items.slice(0, -1).join(", ") + " and " + items.at(-1);
+
+function outlookText(journey) {
+  const seen = journey.outlook, tried = seen.tried || [];
+  if (seen.result === "fragile") {
+    const day = catalogue.days.find(item => item.id === journey.info.day);
+    const time = day?.checkpoints[seen.since - 1]?.time || "copy " + seen.since;
+    return "Settle-up works with today's reply. If " + lower(seen.label) + ", it breaks. That started with your " + time + " copy" +
+      (seen.library ? ", when the library went from " + seen.library.join(" to ") : "") + ".";
+  }
+  if (seen.result === "steady") return "Settle-up works with today's reply. I also tried " + tried.length + " replies the service could send later, and nothing broke.";
+  if (seen.result === "exposed") return "Settle-up works with today's reply. It would break if " + named(tried.filter(row => row.result === "F").map(row => lower(row.label))) +
+    ". Your oldest copy breaks too, so none of today's changes caused that.";
+  return "Settle-up works with today's reply. I couldn't finish checking later replies, so I'm not making a claim about them.";
+}
+
+function checkName(name) {
+  const journey = mode === "recorded" ? replay?.journey : live;
+  if (journey?.outlook || journey?.ahead.size) {
+    if (name === "new_reply") return "The possible reply works";
+    if (name === "old_reply") return "Today's reply still works";
+  }
+  return checks[name] || name;
 }
 
 function attemptLine(event) {
@@ -192,6 +228,33 @@ function consume(journey, event) {
         journey.failure = event.signature;
         note(journey, "I found", "Today with today's reply: " + (results[event.result]?.[0] || "? unknown") + ".");
       }
+      break;
+    case "forecast_plan":
+      note(journey, "I think", "It works today, but the service could change its reply. I'll try three changes" + (event.by_ai ? ". The AI picked two of them." : "."));
+      break;
+    case "forecast": {
+      const row = journey.ahead.get(event.reply) || {label: event.label, at: new Map()};
+      row.at.set(event.position, event.result);
+      journey.ahead.set(event.reply, row);
+      if (event.position === 6) note(journey, "I found", "If " + lower(event.label) + ": " + (results[event.result]?.[0] || "? unknown") + ".");
+      break;
+    }
+    case "fragile":
+      journey.leading = [...journey.ahead].find(([, row]) => row.label === event.label)?.[0];
+      note(journey, "I found", "One of your changes made the app fragile. Older copies accept that reply.");
+      break;
+    case "outlook":
+      journey.outlook = event;
+      if (event.result === "fragile") journey.failure = event.signature;
+      break;
+    case "recalled":
+      note(journey, "I remember", "I've seen this break before, on " + new Date(event.saved + "T12:00").toLocaleDateString("en-GB", {day: "numeric", month: "long"}) + ". The fix from case " + event.case.slice(0, 8) + " is still in Box. I'll test it again before asking the AI.");
+      break;
+    case "remembered":
+      note(journey, "I remember", "I saved this fix in Box for next time.");
+      break;
+    case "terminal":
+      journey.machine.push(event);
       break;
     case "grid":
       journey.cells = event.cells;
@@ -279,6 +342,7 @@ function framesFor(journey) {
     const row = node("tr");
     const heading = node("th", label);
     heading.scope = "row";
+    heading.id = "lane-" + key;
     row.append(heading);
     for (const frame of day.checkpoints) {
       const cell = node("td");
@@ -292,6 +356,7 @@ function framesFor(journey) {
 }
 
 function boundary(journey, lane) {
+  if (lane === "today" && journey.ahead.size) return journey.outlook?.result === "fragile" ? journey.outlook.since : null;
   const tested = Array.from({length: 6}, (_, i) => journey.lanes.get(i + 1 + ":" + lane)?.result);
   const pass = tested.lastIndexOf("P");
   if (pass >= 0 && pass < 5 && tested.slice(pass + 1).every(result => result === "F")) return pass + 2;
@@ -313,6 +378,8 @@ function showFrame(position) {
 
 function renderFilm(journey, done) {
   if (shownFilm !== journey) framesFor(journey);
+  const later = journey.ahead.size > 0;
+  update(el("lane-today"), later ? "If " + lower(journey.ahead.get(leading(journey)).label) : "Today's reply");
   const fragile = journey.verdict ? boundary(journey, "today") : null;
   const failed = journey.verdict ? boundary(journey, "own") : null;
   for (let position = 1; position <= 6; position++) {
@@ -325,7 +392,7 @@ function renderFilm(journey, done) {
       failed === position ? "failed" : fragile === position ? "became fragile" : "");
     marker.classList.toggle("failed", failed === position);
     for (const lane of ["own", "today"]) {
-      markResult(el(lane + "-" + position), journey.lanes.get(position + ":" + lane)?.result, done ? "not needed" : "");
+      markResult(el(lane + "-" + position), laneResult(journey, lane, position), done ? "not needed" : "");
     }
   }
   const watched = done ? fragile || failed || 6 : journey.active;
@@ -352,6 +419,8 @@ function renderJourney(journey, finished = false) {
   renderFilm(journey, finished || !!journey.verdict);
   ["a", "b", "c", "d"].forEach((id, index) => markResult(el(id), journey.cells[index], "—"));
   ["e", "f"].forEach((id, index) => markResult(el(id), journey.fixed[index]));
+  update(el("old-side"), journey.ahead.size ? "Today's reply" : "Old reply");
+  update(el("new-side"), journey.ahead.size ? "Possible reply" : "New reply");
   const verified = journey.fixed.length === 2 && journey.fixed.every(result => result === "P");
   el("fixed-row").classList.toggle("verified", verified);
   update(el("fixed-label"), verified ? "verified" : finished ? "no verified fix" : "waiting");
@@ -365,8 +434,36 @@ function renderJourney(journey, finished = false) {
     renderJourney.previous = journey;
     renderJourney.noteCount = journey.notes.length;
   }
+  renderMachine(journey);
   hooks.journey?.(journey, finished);
   updateClock();
+}
+
+function renderMachine(journey) {
+  const box = el("machine"), log = el("machine-log"), peek = el("machine-peek");
+  box.hidden = !journey.machine.length;
+  peek.hidden = box.hidden || !!journey.verdict && terminal.has(journey.state);
+  if (box.hidden) return;
+  if (box.journey !== journey) { box.journey = journey; box.shown = 0; log.replaceChildren(); }
+  const fresh = journey.machine.slice(box.shown);
+  if (!fresh.length) return;
+  for (const event of fresh) {
+    const step = node("li"), head = node("p");
+    head.append(node("code", event.command), node("span", event.seconds ? event.seconds.toFixed(1) + " s" : ""));
+    step.append(head, ...event.lines.map((line, index) => {
+      const text = node("code", line, / broken |^fail/.test(line) ? "bad" : "");
+      text.style.setProperty("--n", index);
+      return text;
+    }));
+    log.append(step);
+  }
+  box.shown = journey.machine.length;
+  const last = journey.machine.at(-1);
+  update(el("machine-name"), last.computer);
+  const line = node("code", last.command + (last.lines[0] ? "  →  " + last.lines[0] : ""));
+  peek.replaceChildren(line);
+  update(el("machine-count"), journey.machine.length + (journey.machine.length === 1 ? " step" : " steps"));
+  log.scrollTop = log.scrollHeight;
 }
 
 function changeText(proof) {
@@ -407,7 +504,8 @@ function showPreserved(proof, journey) {
     : "We added a small adapter so settle-up accepts both reply formats.");
   update(el("change"), changeText(proof));
   update(el("removed"), checked.failure_returns ? "We took the fix away, and it broke again." : "");
-  update(el("before"), failures[journey.failure] || "Settle-up failed with today's reply.");
+  const later = journey.outlook?.result === "fragile" ? "If " + lower(journey.outlook.label) + ", settle-up breaks. " : "";
+  update(el("before"), later + (failures[journey.failure] || (later ? "" : "Settle-up failed with today's reply.")));
   const balances = Object.entries(proof.balances_cents || {}).map(([name, cents]) =>
     name + " " + (cents < 0 ? "owes" : "gets") + " " + (Math.abs(cents) / 100).toFixed(2) + " INR.");
   update(el("after"), balances.join(" "));
@@ -416,7 +514,7 @@ function showPreserved(proof, journey) {
 function reasonWithoutFix(verdict, proof) {
   if (verdict === "outside_change") return "The earlier reply works here. We didn't change your app to accommodate this reply.";
   if (verdict === "either_one") return "Undoing only your change is not enough. The new reply also breaks the old app.";
-  if (verdict === "cannot_reproduce") return "The checks passed, so there was nothing to fix.";
+  if (verdict === "cannot_reproduce") return proof.outlook?.result === "fragile" ? "I couldn't prove a safe fix for that reply. Your app still works today." : "The checks passed, so there was nothing to fix.";
   if (verdict === "not_sure") return proof.missing_evidence || "We couldn't verify enough evidence to propose a fix.";
   if (proof.attempts?.length) return "No proposed fix passed all seven checks.";
   return "";
@@ -452,7 +550,12 @@ function renderAnswer(journey) {
   const value = journey.status || {};
   const proof = journey.proof || {};
   const verdict = proof.verdict || value.verdict || journey.verdict;
-  const labels = verdicts[verdict] || [];
+  journey.outlook ||= proof.outlook || value.outlook;
+  const labels = journey.outlook && verdict === "cannot_reproduce" ? [journey.outlook.result === "fragile" ? "It works. For now." : "It works today.",
+    outlookText(journey)] : verdicts[verdict] || [];
+  update(el("old-title"), journey.outlook ? "Today's reply" : "Old reply");
+  update(el("new-title"), journey.outlook ? "Possible reply" : "New reply");
+  update(el("difference-title"), journey.outlook ? "What could change in the reply" : "What changed in the reply");
   const expired = journey.state === "CANCELLED" && /expired/i.test(value.message || "");
   const unavailable = value.reason === "model_unavailable";
   const unmatched = value.reason === "complaint_unmatched";
@@ -710,7 +813,7 @@ async function watchRecorded() {
     const picker = el("recording-picker");
     el("recording-options").replaceChildren(...recordings.map(saved => {
       const day = catalogue.days.find(item => item.id === saved.reveal?.day)?.name || "Recorded day";
-      const title = verdicts[(saved.proof || saved).verdict]?.[0] || "Finished case";
+      const title = saved.proof?.outlook?.result === "fragile" ? "It works. For now." : verdicts[(saved.proof || saved).verdict]?.[0] || "Finished case";
       const button = node("button", day + " · " + title, "secondary");
       button.type = "button";
       button.onclick = () => { picker.close(); startRecording(saved, from); };
@@ -738,7 +841,7 @@ function back() {
 }
 
 function proofCheckText(name, value) {
-  return (value === true ? "✓ works" : value === false ? "✕ broken" : "? unknown") + " · " + (checks[name] || name);
+  return (value === true ? "✓ works" : value === false ? "✕ broken" : "? unknown") + " · " + checkName(name);
 }
 
 function showProof() {
@@ -763,7 +866,7 @@ function showProof() {
     body.append(node("h3", "Fix attempts"));
     for (const attempt of proof.attempts || []) {
       const details = node("details");
-      details.append(node("summary", "Fix " + attempt.number + " · " + (attempt.failed_check ? "rejected" : "passed")));
+      details.append(node("summary", "Fix " + attempt.number + " · " + (attempt.failed_check ? "rejected" : "passed") + (attempt.remembered ? " · remembered" : "")));
       details.append(node("p", attempt.failed_check ? (checks[attempt.failed_check] || attempt.failed_check) : "All seven checks passed."));
       if (attempt.code) {
         const code = node("pre", attempt.code);
@@ -828,6 +931,7 @@ el("pause").onclick = () => {
 };
 el("seek").addEventListener("input", event => seek(event.target.value / 1000));
 el("show-proof").onclick = showProof;
+el("machine-peek").onclick = () => { el("machine").scrollIntoView({block: "center"}); el("machine-log").focus({preventScroll: true}); };
 setInterval(updateClock, 250);
 
 async function initialise() {

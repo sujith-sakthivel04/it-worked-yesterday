@@ -156,7 +156,8 @@
           <li><h3>Reopen</h3><p>Fly.io Sprites keeps a copy of the computer at six points in the day. The agent opens a fresh one for every test.</p></li>
           <li><h3>Replay</h3><p>Box holds the replies the outside service sent. Each copy runs with its old reply and with today's.</p></li>
           <li><h3>Compare</h3><p>Old app or today's app, old reply or new reply. Four results show who broke it. Code decides, not the AI.</p></li>
-          <li><h3>Repair</h3><p>An AI on Groq suggests a small fix. It must pass seven checks, and your day's work must still be there.</p></li>
+          <li><h3>Repair</h3><p>An AI on Groq suggests a small fix. It must pass seven checks, and your day's work must still be there. Box remembers the fix, and the next case tests it first.</p></li>
+          <li><h3>Look ahead</h3><p>Nothing broken yet? The agent tries replies the service could send later. It warns you which one would crash, and proves a fix before that day comes.</p></li>
         </ol>
         <p class="small">The exchange-rate service is simulated, and Trip Kitty is a demo app. The computers, tests and results are real. It can't investigate your own app yet.</p>
         <div id="your-cases" class="your-cases" hidden><h3>Your cases</h3><ul id="case-list"></ul></div>
@@ -169,6 +170,7 @@
             <p class="lead">Don't roll back your day. Replay it.</p>
             <div class="actions">
               <button type="button" class="primary" id="begin-again">Investigate a broken day</button>
+              <button type="button" class="secondary" id="look-ahead">Warn me before it breaks</button>
               <button type="button" class="secondary" data-recorded>Watch a recorded case</button>
               <button type="button" class="secondary" id="to-top">Back to today</button>
             </div>
@@ -235,6 +237,7 @@
           <button type="button" class="secondary" id="cancel-live">Cancel case</button>
         </div>
       </div>
+      <button type="button" id="machine-peek" class="machine-peek" aria-label="Show what the computer is doing" hidden></button>
       <ol id="stages" class="stages" aria-label="Progress"></ol>
       <div id="predict" class="predict" hidden></div>
       <div id="film-area">
@@ -247,11 +250,15 @@
           </table>
         </div>
       </div>
+      <section id="machine" class="machine" aria-labelledby="machine-title" hidden>
+        <header><h2 id="machine-title">The computer itself</h2><p id="machine-name"></p><p id="machine-count"></p></header>
+        <ol id="machine-log" tabindex="0" aria-label="Steps, output and timings"></ol>
+      </section>
       <div id="workbench" class="workbench">
         <div class="comparison">
           <h2>What happens when we swap the replies?</h2>
           <table class="grid"><caption class="sr-only">Old and new reply comparison</caption>
-            <thead><tr><th scope="col">App</th><th scope="col">Old reply</th><th scope="col">New reply</th></tr></thead>
+            <thead><tr><th scope="col">App</th><th scope="col" id="old-side">Old reply</th><th scope="col" id="new-side">New reply</th></tr></thead>
             <tbody>
               <tr><th scope="row">Old app</th><td id="a"></td><td id="b"></td></tr>
               <tr><th scope="row">Today's app</th><td id="c"></td><td id="d"></td></tr>
@@ -277,10 +284,10 @@
       </div>
       <div id="rollback" class="rollback" hidden></div>
       <div id="reply-difference" hidden>
-        <h2>What changed in the reply</h2>
+        <h2 id="difference-title">What changed in the reply</h2>
         <div class="side-by-side">
-          <div><h3>Old reply</h3><pre id="old-reply" tabindex="0"></pre></div>
-          <div><h3>New reply</h3><pre id="new-reply" tabindex="0"></pre></div>
+          <div><h3 id="old-title">Old reply</h3><pre id="old-reply" tabindex="0"></pre></div>
+          <div><h3 id="new-title">New reply</h3><pre id="new-reply" tabindex="0"></pre></div>
         </div>
       </div>
       <p id="no-fix" hidden></p>

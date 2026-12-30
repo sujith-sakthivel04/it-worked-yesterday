@@ -9,12 +9,14 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+from time import monotonic
 
 import uvicorn
 
 from gate2.case import qualified
 from gate2.fixtures import digest, encode, reply
 from gate2.run import EVIDENCE as GATE2_EVIDENCE, PATIENT_FILES, REPO
+from gate3.console import answered, asked, opened, silent
 from gate3.queue import Queue
 from gate3.recorded import from_gate2
 from gate3.runtime import Runtime, Supervisor, load_recorded
@@ -83,11 +85,17 @@ class LocalBox:
     def __init__(self, directory):
         self.directory = directory
         directory.mkdir(exist_ok=True)
+        self.names = {}
 
     def upload(self, name, blob):
         identifier = digest(blob)
+        if self.names.setdefault(name, identifier) != identifier:
+            raise ValueError("Box contains a different file at the case path")
         (self.directory / identifier).write_bytes(blob)
         return identifier
+
+    def find(self, name):
+        return self.names.get(name)
 
     def download(self, identifier):
         return (self.directory / identifier).read_bytes()
@@ -97,11 +105,16 @@ class LocalModel:
     def choose(self, _complaint):
         return {"type": "settle_total"}
 
+    def look_ahead(self, _original, _reply, _options):
+        return ["empty", "extra"]
+
     def propose(self, *_evidence):
         return ADAPTER
 
 
 class LocalLab:
+    report = staticmethod(silent)
+
     def __init__(self, root, snapshots, case_id, day, _deadline):
         self.path, self.snapshots, self.day = root / case_id, snapshots, day
         self.forks = 0
@@ -115,20 +128,26 @@ class LocalLab:
         self.forks += 1
         snapshot, python = self.snapshots[self.day, position]
         try:
-            yield LocalProbe(self.path, snapshot, python, f"local-probe-{self.forks}")
+            name = f"local-probe-{self.forks}"
+            self.report(computer=name, command=opened("local-patient", position, name), lines=["The local copy is ready."], seconds=0)
+            yield LocalProbe(self.path, snapshot, python, name, self.report)
         finally:
             self.cleanup()
 
 
 class LocalProbe:
-    def __init__(self, path, snapshot, python, label):
-        self.path, self.snapshot, self.python, self.label = path, snapshot, python, label
+    def __init__(self, path, snapshot, python, label, report=silent):
+        self.path, self.snapshot, self.python, self.label, self.report = path, snapshot, python, label, report
 
     def run(self, verb, payload):
         if self.path.exists():
             shutil.rmtree(self.path)
         shutil.copytree(self.snapshot, self.path)
-        return {**invoke(self.python, self.path, verb, payload), "probe": self.label}
+        started = monotonic()
+        result = invoke(self.python, self.path, verb, payload)
+        self.report(computer=self.label, command=asked(verb, payload), lines=answered(verb, result),
+                    seconds=round(monotonic() - started, 2))
+        return {**result, "probe": self.label}
 
 
 def local_app(root, snapshots):

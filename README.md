@@ -44,7 +44,8 @@ The first two rows show why it took both changes. The last row shows what the re
 3. Run the test on today's copy. If it fails consistently, work back through older copies with their own replies and today's reply.
 4. Test the older and current app with both replies. Code compares the outcomes and reports when evidence is missing.
 5. Try a small fix when the cause allows one. Test both replies, check that today's work is still there, and remove the fix to see whether the failure returns.
-6. Open the proof to see the runs, the checks, and the original choices.
+6. If today's app still works, look ahead. The agent tries replies the service could send later, finds the change that made the app fragile, and proves a fix before it is needed. It always tries the reference as a number, and the AI picks two more from a fixed list.
+7. Open the proof to see the runs, the checks, and the original choices.
 
 ## Why Fly.io Sprites
 
@@ -52,10 +53,12 @@ A checkpoint saves a copy of the app. A fork opens that copy for testing. The wo
 
 ## Connectors
 
-- **Box** keeps the saved service replies and the finished case record.
-- **Groq** runs `openai/gpt-oss-20b` to choose a test for the complaint and suggest a small fix.
+- **Box** keeps the saved service replies and the finished case record. It also keeps each proven fix, so a later case with the same break tests that fix again before asking the AI.
+- **Groq** runs `openai/gpt-oss-20b` to choose a test for the complaint, suggest a small fix, and pick replies to try when looking ahead.
 
 Code uses the test results to decide the cause and whether a fix passes.
+
+During a case, the page shows the steps, output and timings from each temporary computer.
 
 ## Results
 

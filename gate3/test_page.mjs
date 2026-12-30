@@ -273,6 +273,28 @@ test("the same page displays real saved case evidence and handles interrupted vi
       });
     }
 
+    await t.test("a working app gets an early warning, and the computer's own steps are shown", async () => {
+      await start(samples.fragile);
+      finish();
+      await until(async () => await read("verdict") === "It works. For now.");
+      assert.match(await read("verdict-detail"), /If the reference becomes a number, it breaks\. That started with your 11:30 copy, when the library went from 1\.10\.27 to 2\.14\.4/);
+      assert.equal(await read("lane-today"), "If the reference becomes a number");
+      assert.match(await read("frame-3"), /became fragile/);
+      assert.equal(await read("today-3"), "✕ broken");
+      assert.equal(await read("new-side"), "Possible reply");
+      assert.equal(await read("f"), "✓ works");
+      await until(() => seen("repair"));
+      assert.equal(await seen("rollback"), false);
+      assert.match(await read("notes"), /saved this fix in Box/);
+      assert.equal(await seen("machine-peek"), false);
+      assert.match(await read("machine-log"), /fork local-patient at 11:30 as local-probe-\d.*run 1 {2}broken {2}[\d.]+ s {2}reference:string_type/s);
+      assert.match(await tab.evaluate("reportText(live)"), /Looking ahead.*The reference becomes a number: broken today, works in the oldest copy/s);
+      await start(samples.remembered);
+      finish();
+      await until(async () => await read("verdict") === "It took both.");
+      assert.match(await read("notes"), /seen this break before, on \d+ \w+\. The fix from case [0-9a-f]{8} is still in Box/);
+    });
+
     await t.test("the day, the measured answers and the game work before any case runs", async () => {
       await reset();
       const move = hour => tab.evaluate("el('clock').value = " + hour + "; el('clock').dispatchEvent(new Event('input'))");

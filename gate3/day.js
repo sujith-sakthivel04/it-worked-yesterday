@@ -144,7 +144,8 @@ function renderTry(again = false) {
   aimBench(again);
   const broken = !["cannot_reproduce", "not_sure"].includes(found.verdict);
   update(el("try-verdict"), picked.fixed ? "Both replies get through." : verdicts[found.verdict][0]);
-  update(el("try-why"), picked.fixed ? "The fix sits in front of today's copy. Your upgrade, notes, poster and expense stay where they are." : whys[found.verdict]);
+  update(el("try-why"), found.verdict === "cannot_reproduce" && replySwitch[picked.reply][0] === "unchanged" ?
+    "Nothing is broken yet. In a real run the agent now looks ahead: it tries replies the service could send later, and warns you which one would crash." : picked.fixed ? "The fix sits in front of today's copy. Your upgrade, notes, poster and expense stay where they are." : whys[found.verdict]);
   update(el("try-rollback"), broken && !picked.fixed ? lossText(found.rollback) + (found.fixed ? " The fix loses nothing." : "") : "");
 }
 
@@ -402,11 +403,13 @@ const stageNames = [["FREEZING", "Check the saved replies"], ["REPRODUCING", "Ru
   ["COMPARING", "Compare"], ["FIXING", "Write a fix"], ["PROVING", "Prove it"]];
 
 function renderStages(journey, finished) {
-  const reached = stageNames.findIndex(([state]) => state === journey.state);
+  const reached = stageNames.findIndex(([state]) => state === (journey.state === "LOOKING" ? "SCANNING" : journey.state));
   if (reached >= 0) journey.stage = reached;
   const at = journey.stage ?? -1;
-  const holder = el("stages");
+  const holder = el("stages"), later = journey.ahead.size > 0 || journey.state === "LOOKING";
   if (holder.children.length !== 6) holder.replaceChildren(...many("li", stageNames.map(row => row[1])));
+  update(holder.children[2], later ? "Look ahead" : stageNames[2][1]);
+  update(holder.children[3], later ? "Find the change" : stageNames[3][1]);
   const fixed = journey.fixed.length === 2;
   [...holder.children].forEach((item, index) => {
     const done = index < at || finished && index <= at && (index < 4 || fixed);
@@ -433,7 +436,7 @@ function renderPredict(journey, finished) {
     button.onclick = () => { journey.guess = name; renderPredict(journey, false); };
     answers.append(button);
   }
-  box.replaceChildren(node("h2", "What's your guess?"), node("p", locked ? "The answer is in. Now for the fix." :
+  box.replaceChildren(node("h2", "What's your guess?"), node("p", locked ? journey.verdict === "cannot_reproduce" ? "It works today. Now I'm looking ahead." : "The answer is in. Now for the fix." :
     journey.guess ? "You can change it until the answer arrives." : "Pick one while the agent works."), answers);
 }
 
@@ -475,18 +478,21 @@ function reportText(journey) {
     "- Lock code: " + (value.lock_code || "not saved"), ""];
   if (mode === "recorded") lines.push("This report comes from a recorded real run.", "");
   if (el("page-mode")?.textContent === "LOCAL TEST" || document.querySelector(".mode")?.textContent === "LOCAL TEST") lines.push("This was a local test, not a run on Fly.", "");
+  if (journey.outlook) {
+    lines.push("## Looking ahead", "", ...(journey.outlook.tried || []).map(row => "- " + row.label + ": " + say(row.result) + " today" + (row.first_copy ? ", " + say(row.first_copy) + " in the oldest copy" : "")), "");
+  }
   if (journey.cells.length) {
-    lines.push("| App | Old reply | New reply |", "|---|---|---|", "| Old app | " + say(journey.cells[0]) + " | " + say(journey.cells[1]) + " |",
+    lines.push(journey.outlook ? "| App | Today's reply | Possible reply |" : "| App | Old reply | New reply |", "|---|---|---|", "| Old app | " + say(journey.cells[0]) + " | " + say(journey.cells[1]) + " |",
       "| Today's app | " + say(journey.cells[2]) + " | " + say(journey.cells[3]) + " |");
     if (journey.fixed.length === 2) lines.push("| Today + fix | " + say(journey.fixed[0]) + " | " + say(journey.fixed[1]) + " |");
     lines.push("");
   }
   if (journey.lanes.size) {
-    lines.push("| Copy | Reply it had then | Today's reply |", "|---|---|---|");
-    for (let i = 1; i <= 6; i++) lines.push("| " + HOURS[i - 1] + " | " + say(journey.lanes.get(i + ":own")?.result) + " | " + say(journey.lanes.get(i + ":today")?.result) + " |");
+    lines.push("| Copy | Reply it had then | " + el("lane-today").textContent + " |", "|---|---|---|");
+    for (let i = 1; i <= 6; i++) lines.push("| " + HOURS[i - 1] + " | " + say(journey.lanes.get(i + ":own")?.result) + " | " + say(laneResult(journey, "today", i)) + " |");
     lines.push("");
   }
-  if (Object.keys(proof.checks || {}).length) lines.push("## Checks on the fix", "", ...Object.entries(proof.checks).map(([name, ok]) => "- " + (ok ? "passed: " : "failed: ") + (checks[name] || name)), "");
+  if (Object.keys(proof.checks || {}).length) lines.push("## Checks on the fix", "", ...Object.entries(proof.checks).map(([name, ok]) => "- " + (ok ? "passed: " : "failed: ") + checkName(name)), "");
   if (journey.fixed.length === 2) lines.push("## The change", "", "```", changeText(proof).trimEnd(), "```", "");
   lines.push("The exchange-rate service is simulated. We tested these inputs only.", "");
   return lines.join("\n");
@@ -957,7 +963,7 @@ hooks.journey = (journey, finished) => {
   renderPredict(journey, finished);
   hooks.scene = () => {
     if (resting.name !== "case") return;
-    const lane = name => HOURS.map((_, index) => journey.lanes.get(index + 1 + ":" + name)?.result || null);
+    const lane = name => HOURS.map((_, index) => laneResult(journey, name, index + 1) || null);
     const own = lane("own"), today = lane("today"), fixed = journey.fixed.length === 2 && journey.fixed.every(result => result === "P");
     if (hooks.drawn !== journey) { hooks.drawn = journey; stage.lanes([], []); }
     hooks.lane = today.map((result, index) => fixed && index === 5 ? "P" : result || own[index] || "-");
@@ -1100,7 +1106,14 @@ el("check-copy").onclick = () => copyText(el("check-code").textContent, "Copied 
 el("save-report").onclick = saveReport;
 el("share-case").onclick = shareCase;
 el("try-live").onclick = runForReal;
-el("try-live").hidden = backup;
+el("try-live").hidden = el("look-ahead").hidden = backup;
+el("look-ahead").onclick = () => {
+  Object.assign(picked, {day: "monday", reply: 0, fixed: false});
+  fillSwitches();
+  renderTry();
+  runForReal();
+  el("complaint").value = "Please check settle-up. It works today, but will it keep working?";
+};
 el("sound").onclick = () => {
   soundOn = !soundOn;
   el("sound").setAttribute("aria-pressed", String(soundOn));

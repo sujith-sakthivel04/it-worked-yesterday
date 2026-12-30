@@ -7,6 +7,7 @@ from time import monotonic, sleep
 from gate1.connectors import ConnectorError
 from gate2.fixtures import TEST, encode
 from gate3.investigate import Cancelled, Investigator
+from gate3.memory import Memory
 from gate3.queue import CASE_SECONDS
 from gate3.recorded import scrub
 from gate3.scenario import DAYS, EvidenceError, freeze
@@ -87,6 +88,7 @@ class Runtime:
         def emit(kind, **fields):
             self.queue.emit(case_id, kind, **fields)
 
+        lab.report = lambda **fields: emit("terminal", **fields)
         state = "FAILED"
         output = {"message": "The worker stopped before it could verify the case."}
         box = None
@@ -99,7 +101,8 @@ class Runtime:
                 emit("state", state="FREEZING", message="I am checking the frozen replies from the simulated service.")
                 box, recordings = frozen(self.box_factory, self.baseline, case_id, selection, check)
                 check()
-                engine = Investigator(lab, self.model, self.original, emit, check, secret=self.secret)
+                engine = Investigator(lab, self.model, self.original, emit, check, secret=self.secret,
+                                      memory=Memory(box, case_id, self.secret), ahead=True)
                 output = scrub(engine.run((1, 2, 3, 4, 5, 6), recordings, job["complaint"]), self.secret)
                 state = {"not_sure": "NOT_SURE", "cannot_reproduce": "CANNOT_REPRODUCE"}.get(output["verdict"], "CLOSED")
         except Cancelled:

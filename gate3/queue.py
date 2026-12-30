@@ -284,7 +284,7 @@ class Queue:
                     result["proof"] = terminal
                 else:
                     result.update({key: terminal[key] for key in ("verdict", "verdict_seconds", "seconds", "cells",
-                                  "fixed_cells", "fix", "reply_difference", "missing_evidence") if key in terminal})
+                                  "fixed_cells", "fix", "reply_difference", "missing_evidence", "outlook") if key in terminal})
             result["events"] = [json.loads(event[0]) for event in db.execute(
                 "SELECT value FROM events WHERE case_id=? AND seq>? ORDER BY seq", (case_id, since))]
             return result

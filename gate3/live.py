@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from time import sleep, time
+from time import monotonic, sleep, time
 
 from gate1.connectors import ConnectorError
 from gate1.sprites import ApiError, Sprites
@@ -16,8 +16,9 @@ from gate2.case import Store
 from gate2.controller import WorkerBusy, atomic_json, keep_awake, single_worker, token_at
 from gate2.diagnostics import error_record
 from gate2.fixtures import encode, reply
-from gate2.lab import Lab, PROBE_PREFIX, Probe, ROOT, TOKEN_PATH
+from gate2.lab import Lab, PATIENT, PROBE_PREFIX, Probe, ROOT, TOKEN_PATH
 from gate2.services import Box, Groq
+from gate3.console import answered, asked, opened as opened_line, silent
 from gate3.queue import CASE_SECONDS, DAILY_LIMIT, Queue
 from gate3.recorded import chunk, encoded_record
 from gate3.runtime import ComputerUnavailable, Runtime, Supervisor, load_recorded
@@ -29,6 +30,13 @@ HOME = Path(ROOT)
 
 class TrialProbe(Probe):
     module = "gate3.trial"
+
+    def run(self, action, data):
+        started = monotonic()
+        result = super().run(action, data)
+        self.lab.report(computer=self.name, command=asked(action, data), lines=answered(action, result),
+                        seconds=round(monotonic() - started, 2))
+        return result
 
 
 class ProbeStore(Store):
@@ -42,6 +50,8 @@ class ProbeStore(Store):
 
 
 class DayLab(Lab):
+    report = staticmethod(silent)
+
     def __init__(self, token, root, owner, case_id, day, deadline):
         api = Sprites(token)
         api.deadline = deadline + 25
@@ -52,11 +62,16 @@ class DayLab(Lab):
 
     @contextmanager
     def open(self, position):
-        opened = False
+        opened, started, name = False, monotonic(), None
         try:
             with super().open(self.checkpoints[position - 1]) as probe:
-                opened = True
-                yield TrialProbe(self, probe.name)
+                opened, name = True, probe.name
+                self.report(computer=name, command=opened_line(PATIENT, position, name),
+                            lines=["The computer is awake. Its network is closed."], seconds=round(monotonic() - started, 2))
+                yield TrialProbe(self, name)
+                started = monotonic()
+            self.report(computer=name, command=f"delete {name}", lines=["The computer is gone."],
+                        seconds=round(monotonic() - started, 2))
         except ApiError as exc:
             resource_codes = {"insufficient_credit", "insufficient_credits", "spend_limit_reached",
                               "plan_limit", "sprite_limit_reached", "too_many_sprites", "quota_exceeded"}

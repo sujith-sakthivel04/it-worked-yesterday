@@ -36,6 +36,14 @@ Setup verifies the Gate 2 owner and the three complete case copies before retiri
 
 Fly precreates the default `http` service and rejects deleting it. Setup replaces it with the versioned PUT endpoint. `open` and `close` use separate URL-settings updates with `public` and `sprite`. [Replace a service](https://docs.fly.io/sprites/api/2026-12-01/services/create-or-replace-a-service) · [Sprite URL access](https://docs.fly.io/sprites/concepts/services)
 
+## Looking ahead and remembering
+
+When today's copy passes, the worker keeps that verdict and tries three possible replies on today's copy. Replies that fail are tried on the oldest copy. If the oldest copy accepts one, a binary search finds the first copy that does not. A failure or time limit while looking ahead leaves the verdict as it was and makes no claim about later replies.
+
+A proven adapter is saved in the Box folder under a name made from the failure and the changed field types. It contains no reply values. A later case with the same shape downloads it, checks the code against the same rules, and tests it as its first attempt. A missing, damaged or failing note falls back to the AI.
+
+`terminal` events carry the steps shown on the page. They name the temporary computer and the reply's hash, and leave out the reply, file paths and checkpoint names. These paths have run locally. They have not run on Fly yet.
+
 ## Estimated spend and latency
 
 Judging runs 4–7 January. Setup accepts a lifetime of 1–240 hours, a cumulative estimate cap up to $5.00, and 1–40 cases per UTC day. The defaults are six hours, $0.30, and four cases per day. The reservation ledger carries spend estimates across setup attempts. A six-hour deployment with the default cap and no prior spend can reserve three cases at $0.034492 each after reserving $0.066 for setup, $0.087126 for idle time, and $0.015 for cleanup. A four-day deployment uses 96 hours and an idle allowance of $1.394016. Setup refuses to create anything when the remaining cap cannot cover one case.

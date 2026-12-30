@@ -48,6 +48,18 @@ class Box:
         entry, = result["entries"]
         return entry["id"]
 
+    def find(self, name, *, pages=5):
+        """Look for one file by name. Stop after a few pages, because the folder may hold the owner's other files."""
+        query = {"usemarker": "true", "limit": 1000, "fields": "id,name,type"}
+        for _ in range(pages):
+            page = json.loads(connectors.send(self.base + f"/2.0/folders/{self.folder}/items?" + urlencode(query)))
+            for entry in page["entries"]:
+                if entry.get("type") == "file" and entry.get("name") == name:
+                    return entry["id"]
+            if not page.get("next_marker") or query.get("marker") == page["next_marker"]:
+                return None
+            query["marker"] = page["next_marker"]
+
     def find_identical(self, name, blob):
         query = {"usemarker": "true", "limit": 100, "fields": "id,name,type"}
         while True:
@@ -62,21 +74,33 @@ class Box:
             query["marker"] = page["next_marker"]
 
 
+LOOK_AHEAD_MESSAGE = """You help an agent look for trouble before it happens. An app reads a reply from an outside service. The app works today.
+You get the app's reader, today's reply, and a list of ways the service could change its reply later.
+Choose the two changes that are most likely to happen in real life and break this reader.
+Return exactly one JSON object of the form {"replies": ["id", "id"]} using only ids from the list. No Markdown."""
+
+
 class Groq:
     def choose(self, complaint):
         return connectors.choose_test("groq", MODEL, complaint)["test"]
 
-    def propose(self, original, old, new, failure, earlier_attempts):
+    def ask(self, system, evidence, tokens):
         _, base = connectors.groq_connector()
+        payload = {"model": MODEL, "max_completion_tokens": tokens, "reasoning_effort": "low", "include_reasoning": False,
+                   "response_format": {"type": "json_object"},
+                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": encode(evidence).decode()}]}
+        document = json.loads(connectors.send(base + "/chat/completions", data=encode(payload),
+                                              headers={"Content-Type": "application/json"}))
+        return json.loads(document["choices"][0]["message"]["content"])
+
+    def look_ahead(self, original, reply, options):
+        value = self.ask(LOOK_AHEAD_MESSAGE, {"reader": original, "reply": reply, "changes": options}, 1024)
+        return value["replies"]
+
+    def propose(self, original, old, new, failure, earlier_attempts):
         evidence = {"original_reader": original, "old_reply": old, "new_reply": new, "failure_signature": failure}
         if earlier_attempts:
             evidence["earlier_attempts"] = earlier_attempts
-        payload = {"model": MODEL, "max_completion_tokens": 2048, "reasoning_effort": "low", "include_reasoning": False,
-                   "response_format": {"type": "json_object"},
-                   "messages": [{"role": "system", "content": ADAPTER_SYSTEM_MESSAGE},
-                                {"role": "user", "content": encode(evidence).decode()}]}
-        document = json.loads(connectors.send(base + "/chat/completions", data=encode(payload),
-                                              headers={"Content-Type": "application/json"}))
-        value = json.loads(document["choices"][0]["message"]["content"])
+        value = self.ask(ADAPTER_SYSTEM_MESSAGE, evidence, 2048)
         if isinstance(value, dict) and set(value) == {"code"} and isinstance(value["code"], str):
             return value["code"]

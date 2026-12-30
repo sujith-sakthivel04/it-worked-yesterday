@@ -452,6 +452,25 @@ table { border-collapse: collapse; width: 100%; table-layout: fixed; }
 .open-label:empty, .marker:empty { display: none; }
 .marker.failed { color: #FFB79B; }
 .film td { height: 2.5rem; }
+/* What the temporary computer is doing, step by step */
+.machine-peek { display: block; width: 100%; min-height: 1.9rem; margin: -.4rem 0 .5rem; padding: 0; border: 0; background: none; text-align: left; overflow: hidden; }
+.machine-peek code { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: pre; vertical-align: bottom; animation: printed .4s steps(40); }
+.machine-peek code::after { content: ""; display: inline-block; width: .55em; height: 1.05em; margin-left: .4em; vertical-align: -.15em; background: var(--dusk); }
+.machine-peek:hover code { color: var(--dusk); }
+.machine { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 1rem 2.4rem; margin-top: 2.4rem; }
+.machine h2 { font-size: clamp(1.9rem, 3vw, 2.7rem); margin-bottom: .8rem; }
+.machine header p { margin: 0; overflow-wrap: anywhere; }
+#machine-name { font: 700 .9rem/1.4 var(--mono); }
+#machine-log { list-style: none; margin: 0; padding: 0 1rem 0 0; height: 15.5rem; overflow-y: auto; scrollbar-color: currentColor transparent; mask-image: linear-gradient(transparent, #000 2.4rem); }
+#machine-log li { border-left: 3px solid var(--line); padding: .1rem 0 1rem 1.1rem; }
+#machine-log li:last-child { border-color: var(--dusk); }
+#machine-log p { display: flex; justify-content: space-between; gap: 1rem; margin: 0 0 .25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+#machine-log p span { white-space: nowrap; }
+#machine-log code { overflow-wrap: anywhere; }
+#machine-log li > code { display: block; white-space: pre-wrap; animation: printed .28s steps(24) calc(var(--n) * 110ms) backwards; }
+#machine-log .bad { color: #FFB79B; }
+@keyframes printed { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+.reply-hint { display: block; font-size: .9rem; margin-top: .2rem; }
 .workbench { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, .8fr); gap: 2.5rem 4rem; margin-top: 3rem; scroll-margin-top: 5rem; }
 .workbench:has(.notebook[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .comparison h2, .notebook h2 { font-size: clamp(1.9rem, 3vw, 2.7rem); margin-bottom: 1rem; }
@@ -501,7 +520,7 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
 @media (max-width: 74rem) { .setup-slot { display: none; } }
 @media (max-width: 62rem) {
   .film-hint { display: block; }
-  .act-head, .bench, .solve, .checked, .game, .workbench, .predict { grid-template-columns: minmax(0, 1fr); }
+  .machine, .act-head, .bench, .solve, .checked, .game, .workbench, .predict { grid-template-columns: minmax(0, 1fr); }
   .predict .answers { grid-column: 1; grid-row: auto; margin-top: .8rem; }
   .game .clues { order: -1; }
   .outcome { min-height: 0; }

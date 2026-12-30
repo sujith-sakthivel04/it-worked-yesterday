@@ -5,8 +5,9 @@ from time import monotonic
 from core_logic import investigate
 from gate2.adapter import rejection
 from gate2.case import MAX_ATTEMPTS, batch_result, repair_history
-from gate2.fixtures import PROOFS, TEST
-from gate3.scenario import sensitive
+from gate2.fixtures import PROOFS, SIGNATURE, TEST, digest, encode
+from gate3.memory import pattern
+from gate3.scenario import Recording, sensitive
 from gate3.trial import SIGNATURES
 
 MESSAGES = {
@@ -30,10 +31,25 @@ def differences(old, new):
             if name not in old or name not in new or type(old[name]) is not type(new[name]) or old[name] != new[name]]
 
 
+def possible_replies(reply):
+    """Ways an outside service could change this reply without telling anyone. Only made-up values are used."""
+    reference = reply.get("reference")
+    changes = {
+        "number": ("The reference becomes a number", {"reference": int(reference)}
+                   if isinstance(reference, str) and reference.isascii() and reference.isdecimal() else None),
+        "letters": ("The reference gains letters", {"reference": "A12"}),
+        "rate_text": ("The rate becomes text", {"rate": str(reply["rate"])} if "rate" in reply else None),
+        "empty": ("The reference is left empty", {"reference": None}),
+        "extra": ("A new field appears", {"provider": "north"}),
+    }
+    return {name: (label, {**reply, **change}) for name, (label, change) in changes.items() if change is not None}
+
+
 class Investigator:
-    def __init__(self, lab, model, original, emit, check, secret=""):
+    def __init__(self, lab, model, original, emit, check, secret="", *, memory=None, ahead=False):
         self.lab, self.model, self.original, self.emit, self.check = lab, model, original, emit, check
         self.secret = secret
+        self.memory, self.ahead = memory, ahead
         self.measurements = []
         self.attempts = []
         self.opened = 0
@@ -147,10 +163,109 @@ class Investigator:
             message += " " + details["missing_evidence"]
         elif name == "cannot_reproduce":
             details["missing_evidence"] = "No repeatable failure was observed."
+            if self.ahead:
+                details.update(self.look_ahead())
         return {"verdict": name, "message": message, "verdict_seconds": classification, "cells": cells,
                 "failure_began": failure_began,
                 "attempts": self.attempts, "measurements": self.measurements, "opened": self.opened,
                 "reply_hashes": [entry.sha256 if entry else None for entry in recordings], **details}
+
+    def pick_replies(self, options):
+        """Always try the reference as a number. The AI picks two more, and a fixed pair is used if it can't."""
+        first = [name for name in ("number",) if name in options]
+        rest = {name: label for name, (label, _) in options.items() if name not in first}
+        try:
+            answer = self.model.look_ahead(self.original, self.recordings[self.today].payload, rest)
+            chosen = list(dict.fromkeys(name for name in answer if isinstance(name, str) and name in rest))[:2]
+        except Exception:
+            chosen = []
+        by_ai = bool(chosen)
+        return first + (chosen or list(rest)[:2]), by_ai
+
+    def try_replies(self, position, names, *, with_today=False):
+        """Run possible replies on one clean copy, and today's reply as well when it is still needed."""
+        with self.lab.open(self.checkpoints[position]) as probe:
+            self.opened_probe(position)
+            for name in names:
+                self.check()
+                index = self.futures[name]
+                row = self.cache[position, self.recordings[index].sha256] = self.observe(position, index, probe)
+                self.emit("forecast", position=position + 1, reply=name, label=self.options[name][0], result=row["result"])
+            key = position, self.recordings[self.today].sha256
+            if with_today and key not in self.cache:
+                self.check()
+                self.cache[key] = self.observe(position, self.today, probe)
+        self.emit("computer_closed", position=position + 1)
+
+    def outcome(self, position, name):
+        return self.cache[position, self.recordings[self.futures[name]].sha256]["result"]
+
+    def look_ahead(self):
+        """Today's app works. Find out which later replies would break it, and since which copy."""
+        found = {"outlook": {"result": "unfinished", "tried": []}}
+        try:
+            self.explore(found)
+        except Cancelled:
+            raise
+        except Exception:
+            # The proven answer stands. An unfinished look ahead never becomes a claim.
+            found["outlook"]["unfinished"] = True
+        self.emit("outlook", **found["outlook"])
+        return found
+
+    def explore(self, found):
+        outlook, today = found["outlook"], self.today
+        reply = self.recordings[today].payload
+        self.phase("LOOKING", "Today's app works. I am testing replies the service could send later.")
+        self.options = possible_replies(reply)
+        names, by_ai = self.pick_replies(self.options)
+        self.recordings = list(self.recordings)
+        self.futures = {}
+        for name in names:
+            self.futures[name] = len(self.recordings)
+            payload = self.options[name][1]
+            self.recordings.append(Recording(digest(encode(payload)), payload))
+        self.emit("forecast_plan", replies=[self.options[name][0] for name in names], by_ai=by_ai)
+        outlook["picked_by_ai"] = by_ai
+        self.try_replies(today, names)
+        broken = [name for name in names if self.outcome(today, name) == "F"]
+        outlook["tried"] = [{"reply": name, "label": self.options[name][0], "result": self.outcome(today, name)} for name in names]
+        if not broken:
+            outlook["result"] = "unfinished" if any(row["result"] == "?" for row in outlook["tried"]) else "steady"
+            return
+        self.phase("LOOKING", "One of them breaks today's app. I am checking whether an older copy accepts it.")
+        self.try_replies(0, broken, with_today=True)
+        for row in outlook["tried"]:
+            if row["reply"] in broken:
+                row["first_copy"] = self.outcome(0, row["reply"])
+        mine = [name for name in broken if self.outcome(0, name) == "P"]
+        if not mine:
+            outlook["result"] = "unfinished" if any(self.outcome(0, name) == "?" for name in broken) else "exposed"
+            return
+        name = mine[0]
+        accepts, breaks = 0, today
+        while breaks - accepts > 1:
+            middle = (accepts + breaks) // 2
+            self.try_replies(middle, [name], with_today=True)
+            result = self.outcome(middle, name)
+            if result == "?":
+                return
+            accepts, breaks = (middle, breaks) if result == "P" else (accepts, middle)
+        outlook.update(result="fragile", reply=name, label=self.options[name][0], since=breaks + 1,
+                       signature=self.cache[today, self.recordings[self.futures[name]].sha256]["signature"])
+        found["reply_difference"] = differences(reply, self.options[name][1])
+        found["replies"] = {"old": reply, "new": self.options[name][1]}
+        old, new = self.snapshot_metadata.get(accepts), self.snapshot_metadata.get(breaks)
+        if old and new and old[1] != new[1]:
+            outlook["library"] = [old[1], new[1]]
+        cells = [self.cache[accepts, self.recordings[today].sha256]["result"], "P", "P", "F"]
+        found["cells"] = cells
+        self.emit("grid", cells=cells)
+        self.emit("fragile", since=breaks + 1, label=outlook["label"], library=outlook.get("library"))
+        later = self.futures[name]
+        signature = self.cache[today, self.recordings[later].sha256]["signature"]
+        if signature == SIGNATURE:
+            found.update(self.mend(True, reply, self.options[name][1], signature, range(MAX_ATTEMPTS)))
 
     def settings_candidates(self, old_position):
         if old_position not in self.snapshot_metadata or self.today not in self.snapshot_metadata:
@@ -170,12 +285,19 @@ class Investigator:
         return [(key, before[key], library) for key in sorted(keys, key=lambda key: (-last_changed.get(key, 0), key))]
 
     def repair(self, name, decision):
-        self.phase("FIXING", "I am looking for one narrow repair.")
         old = self.recordings[decision["old_reply"]].payload
         new = self.recordings[-1].payload
         signature = self.cache[self.today, self.recordings[-1].sha256]["signature"]
         adapter = name == "both_together"
         candidates = range(MAX_ATTEMPTS) if adapter else self.settings_candidates(decision["old_app"])[:MAX_ATTEMPTS]
+        return self.mend(adapter, old, new, signature, candidates)
+
+    def mend(self, adapter, old, new, signature, candidates):
+        self.phase("FIXING", "I am looking for one narrow repair.")
+        shape = pattern(old, new, signature)
+        saved = self.memory.recall(shape) if adapter and self.memory else None
+        if saved:
+            self.emit("recalled", case=saved["case"], saved=saved["saved"])
         required = PROOFS if adapter else tuple("library_unchanged" if key == "upgraded_library" else key for key in PROOFS)
         for candidate in candidates:
             self.check()
@@ -183,11 +305,16 @@ class Investigator:
             self.attempts.append(attempt)
             args = {"old": old, "new": new}
             if adapter:
-                # Use only completed attempts as feedback. The new attempt has no result yet.
-                try:
-                    code = self.model.propose(self.original, old, new, signature, repair_history(self.attempts[:-1]))
-                except Exception:
-                    code = None
+                if saved:
+                    code = saved["code"]
+                    attempt["remembered"] = {"case": saved["case"], "saved": saved["saved"]}
+                    saved = None
+                else:
+                    # Use only completed attempts as feedback. The new attempt has no result yet.
+                    try:
+                        code = self.model.propose(self.original, old, new, signature, repair_history(self.attempts[:-1]))
+                    except Exception:
+                        code = None
                 self.check()
                 blocked = isinstance(code, str) and sensitive(code, self.secret)
                 rule = "not allowed: credential or address" if blocked else rejection(code)
@@ -221,6 +348,8 @@ class Investigator:
                       failed_check=failed)
             if not failed:
                 self.emit("fixed_grid", cells=["P", "P"])
+                if adapter and self.memory and "remembered" not in attempt and self.memory.keep(shape, attempt["code"]):
+                    self.emit("remembered")
                 return {"checks": {key: checks[key] for key in required}, "fixed_cells": ["P", "P"],
                         "balances_cents": TEST["balances_cents"],
                         "fix": {"kind": "adapter"} if adapter else {"kind": "setting", "key": candidate[0], "value": candidate[1]}}
