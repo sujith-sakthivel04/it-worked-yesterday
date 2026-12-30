@@ -484,10 +484,11 @@ const stage = (() => {
     speed.times = []; speed.calmFor = 0; headingKey = "";
     // Blurring what passes under the floating controls is costly while the whole scene moves.
     document.documentElement.classList.toggle("lite", level > 1);
-    try { localStorage.setItem("iwy.effort", String(level)); } catch { /* Optional. */ }
+    try { localStorage.setItem("iwy.effort", level + " " + chip); } catch { /* Optional. */ }
   }
   let known = NaN;
-  try { known = parseInt(localStorage.getItem("iwy.effort"), 10); } catch { /* Optional. */ }
+  // What worked for one graphics chip says nothing about another, or about drawing without one.
+  try { const kept = localStorage.getItem("iwy.effort") || ""; if (kept.slice(2) === chip) known = parseInt(kept, 10); } catch { /* Optional. */ }
   setLevel(known >= 0 ? known : software ? 4 : /intel|uhd|iris|vega|radeon\(tm\) graphics|mali|adreno/i.test(chip) ? 1 : 0);
   function judge(passed) {
     speed.times.push(passed);
@@ -496,12 +497,14 @@ const stage = (() => {
     if (speed.locked) return;
     if (mean > (software ? 48 : 20.5)) {
       speed.calmFor = 0;
+      // A step up that did not hold is not tried again.
+      if (speed.climbs) speed.climbs = 9;
       speed.tried.push([level, mean]);
       // Some browsers hold every page to 30 frames to save power. Drawing less cannot help there.
       const [first, now] = [speed.tried[0], speed.tried.at(-1)];
       if (speed.tried.length > 2 && now[0] > first[0] && now[1] > first[1] * .92) { speed.locked = true; setLevel(first[0]); }
       else if (level < levels.length - 1) setLevel(level + 1);
-    } else if (mean < 17.4 && level > 1 && speed.climbs < 1 && ++speed.calmFor > 30) { speed.climbs++; speed.tried = []; setLevel(level - 1); }
+    } else if (mean < 17.4 && level > 1 && speed.climbs < 3 && ++speed.calmFor > 9) { speed.climbs++; speed.tried = []; setLevel(level - 1); }
   }
   let device = null, samples = -1;
   if (window.ResizeObserver) try {
