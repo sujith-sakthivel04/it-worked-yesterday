@@ -1,0 +1,33 @@
+{
+  "faults": {
+    "cases": 324,
+    "once": 108,
+    "for_good": 108,
+    "killed": 108,
+    "still_answered": {
+      "once": 106,
+      "for_good": 3,
+      "killed": 102
+    },
+    "wrong": 0,
+    "services": [
+      "box",
+      "fly.delete",
+      "fly.open",
+      "fly.run",
+      "groq"
+    ]
+  },
+  "crowd": {
+    "visitors": 120,
+    "admitted": 6,
+    "told_to_wait": 114,
+    "places": 6,
+    "errors": 0
+  },
+  "nonsense": {
+    "requests": 1500,
+    "accepted": 0,
+    "errors": 0
+  }
+}

@@ -33,10 +33,10 @@ RECORDINGS = ("recorded-monday.json", "recorded-early-warning.json", "recorded-t
 GATE2_CASES = ("3f3f0614244c", "a17728df95ff", "50a663657461")
 SETUP_SECONDS = 600
 STATUS = {"cold", "stopped", "suspended", "warm_stopped"}
-PATIENT_SOURCE = (*PATIENT_FILES, "gate3/__init__.py", "gate3/trial.py")
+PATIENT_SOURCE = (*PATIENT_FILES, "gate3/__init__.py", "gate3/rename.py", "gate3/trial.py")
 SERVICE_SOURCE = (*CONTROLLER_FILES, "gate2/trial.py", "gate2/spend.py", "gate1/budget.py", *("gate3/" + file for file in (
-    "__init__.py", "console.py", "investigate.py", "live.py", "memory.py", "queue.py", "recorded.py", "runtime.py", "scenario.py", "trial.py",
-    "startup.py", "web.py", "index.html", "app.css", "app.js", "day.js", "stage.js",
+    "__init__.py", "apply.py", "console.py", "investigate.py", "live.py", "memory.py", "queue.py", "recorded.py", "rename.py", "runtime.py", "scenario.py", "trial.py",
+    "startup.py", "web.py", "index.html", "app.css", "app.js", "day.js", "fix.js", "moments.js", "stage.js",
     "icon.svg", "type.woff2", "measured.json")))
 HEALTH = ("import json,urllib.request; print(json.load(urllib.request.urlopen("
           "'http://127.0.0.1:8080/api/health',timeout=3))['ready'])")

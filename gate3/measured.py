@@ -35,7 +35,13 @@ def condense():
                       "undo": own and own["today_reply"], "rollback": row["rollback"]["newest_today"]})
     counts, history = results["counts"], results["counts"]["app_history"]
     rollback, ai = counts["rollback"]["newest_own"], comparison["counts"]
-    return {"cases": cases, "live": LIVE, "methods": {
+    tough = json.loads(Path(__file__).with_name("tough.json").read_bytes())
+    faults, crowd = tough["faults"], tough["crowd"]
+    return {"cases": cases, "live": LIVE, "tough": {
+        "outages": faults["once"], "outages_answered": faults["still_answered"]["once"],
+        "kills": faults["killed"], "kills_answered": faults["still_answered"]["killed"], "lasting": faults["for_good"],
+        "wrong": faults["wrong"], "crowd": crowd["visitors"], "requests": tough["nonsense"]["requests"],
+        "errors": crowd["errors"] + tough["nonsense"]["errors"]}, "methods": {
         "agent": [counts["correct"], 0, counts["misses"]],
         "rollback": [rollback["works"], rollback["unknown"], rollback["broken"]],
         "history": [history["right"], history["unable"], history["wrong"]],

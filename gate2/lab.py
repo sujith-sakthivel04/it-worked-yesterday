@@ -107,9 +107,9 @@ class Probe:
     def __init__(self, lab, name):
         self.lab, self.name, self.used = lab, name, False
 
-    def run(self, action, data):
+    def run(self, action, data, *, fresh=True):
         api = self.lab.api
-        if self.used:
+        if self.used and fresh:
             api.stop(self.name)
             api.start(self.name)
             self.lab.store.count(self.lab.case_id, "resets")
@@ -122,6 +122,7 @@ class Probe:
                 raise ValueError
         except (GateError, ValueError) as exc:
             result = {"error": error_record(f"probe.{action}", exc)}
-        count = len(result.get("runs", [])) if action == "batch" else sum(map(len, result.get("runs", {}).values()))
+        rows = result.get("runs", [])
+        count = len(rows) if isinstance(rows, list) else sum(map(len, rows.values()))
         self.lab.store.count(self.lab.case_id, "runs", count)
         return {**result, "probe": self.name}

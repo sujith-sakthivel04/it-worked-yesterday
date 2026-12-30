@@ -31,6 +31,7 @@ MATRIX = (
     ("monday", "typed", "null", "outside_change"),
     ("monday", "typed", "true", "outside_change"),
     ("monday", "typed", "10.5", "outside_change"),
+    ("monday", "own", '{"money":"INR","rate":83.2,"id":1042}', "outside_change"),
 )
 
 
@@ -79,6 +80,8 @@ def test_real_comparison_matrix(tmp_path):
             if day == "tuesday":
                 assert [row["key"] for row in result["attempts"]] == ["notice", "currency"]
                 assert result["attempts"][0]["failed_check"] and result["attempts"][1]["failed_check"] is None
+        elif choice == "renamed" and day == "monday" or choice == "own":
+            assert all(result["checks"].values()) and result["fixed_cells"] == ["P", "P"], (raw, result["attempts"])
         else:
             assert result["attempts"] == [] and "fix" not in result
         if choice == "not_recorded":
@@ -88,3 +91,29 @@ def test_real_comparison_matrix(tmp_path):
         output = Path(destination)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps([snapshot for *_, snapshot in observed], ensure_ascii=True), encoding="utf-8")
+
+
+@pytest.mark.skipif(os.environ.get("IWY_GATE3_REAL") != "1", reason="opt-in two-interpreter comparison matrix")
+def test_real_fix_goes_in_and_out(tmp_path):
+    """The real demo app: broken, fixed, checked by the guard, and exactly as before after an undo."""
+    from gate3.apply import Application
+    from gate3.local import written
+    from gate3.rename import moves
+    from gate3.scenario import service_reply
+
+    snapshots = prepare(tmp_path, interpreters())
+    old = reply("string")
+    code = lambda new: {"code": written(moves(old, new)), "moved": moves(old, new)}
+    plans = [("monday", reply("number"), None), ("monday", service_reply("renamed", None), None),
+             ("tuesday", old, {"key": "currency", "value": "INR"})]
+    for number, (day, new, change) in enumerate(plans):
+        for choice in ("undo", "keep"):
+            events = []
+            lab = LocalLab(tmp_path, snapshots, f"apply-{number}-{choice}", day, None)
+            engine = Application(lab, lambda kind, **data: events.append((kind, data)), lambda: None, lambda *_: choice)
+            result = engine.run(6, {"old": old, "new": new, "change": change or code(new)})
+            assert result["outcome"] == {"undo": "undone", "keep": "kept"}[choice], (day, new, events, result)
+            applied = [data for kind, data in events if kind == "applied"]
+            assert applied[1]["files"] == ["settings.json" if change else "adapter.py"] and all(row["kept"] for row in applied)
+            if choice == "keep":
+                assert {row["reply"]: row["result"] for row in result["guard"]} == {"number": "P", "empty": "F", "letters": "F"}

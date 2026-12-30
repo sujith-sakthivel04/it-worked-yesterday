@@ -19,11 +19,12 @@ from gate2.run import EVIDENCE as GATE2_EVIDENCE, PATIENT_FILES, REPO
 from gate3.console import answered, asked, opened, silent
 from gate3.queue import Queue
 from gate3.recorded import from_gate2
+from gate3.rename import moves, written
 from gate3.runtime import Runtime, Supervisor, load_recorded
 from gate3.scenario import DAYS, PINS, record
 from gate3.web import create_app
 
-PROBE_FILES = (*PATIENT_FILES, "gate3/__init__.py", "gate3/trial.py")
+PROBE_FILES = (*PATIENT_FILES, "gate3/__init__.py", "gate3/rename.py", "gate3/trial.py")
 ADAPTER = '''from .reader import read_rate as original_read_rate
 def read_rate(payload):
     copy = dict(payload)
@@ -43,7 +44,7 @@ def interpreters():
 
 def invoke(python, root, verb, value, timeout=100):
     argument = encode(value)
-    if verb in {"batch", "prove", "settings_proof"}:
+    if verb in {"batch", "prove", "settings_proof", "show", "undone", "apply", "again"}:
         argument = base64.b64encode(argument)
     result = subprocess.run([str(python), "-B", "-m", "gate3.trial", verb, argument.decode()],
                             cwd=root, capture_output=True, timeout=timeout, check=True)
@@ -108,8 +109,8 @@ class LocalModel:
     def look_ahead(self, _original, _reply, _options):
         return ["empty", "extra"]
 
-    def propose(self, *_evidence):
-        return ADAPTER
+    def propose(self, _original, old, new, *_evidence, **_options):
+        return written(moves(old, new))
 
 
 class LocalLab:
@@ -139,10 +140,11 @@ class LocalProbe:
     def __init__(self, path, snapshot, python, label, report=silent):
         self.path, self.snapshot, self.python, self.label, self.report = path, snapshot, python, label, report
 
-    def run(self, verb, payload):
-        if self.path.exists():
-            shutil.rmtree(self.path)
-        shutil.copytree(self.snapshot, self.path)
+    def run(self, verb, payload, *, fresh=True):
+        if fresh:
+            if self.path.exists():
+                shutil.rmtree(self.path)
+            shutil.copytree(self.snapshot, self.path)
         started = monotonic()
         result = invoke(self.python, self.path, verb, payload)
         self.report(computer=self.label, command=asked(verb, payload), lines=answered(verb, result),

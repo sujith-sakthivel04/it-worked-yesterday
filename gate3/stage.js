@@ -283,7 +283,7 @@ const stage = (() => {
   const hours = ["09:10", "10:00", "11:30", "13:15", "15:40", "Now"];
   function screenFor(position, day, result) {
     const c = document.createElement("canvas"), g = c.getContext("2d");
-    c.width = 1152; c.height = 720;
+    c.width = 864; c.height = 540; g.scale(.75, .75);
     const ink = "#160905", paper = "rgba(255,255,255,.93)";
     const font = (size, weight = 600, wide = "") => { g.font = `${weight} ${wide} ${size}px Archivo, sans-serif`; };
     const text = (value, x, y, color = ink, align = "left") => { g.fillStyle = color; g.textAlign = align; g.fillText(value, x, y); };
@@ -331,8 +331,8 @@ const stage = (() => {
   const beams = Array.from({length: 6}, () => [{result: null, at: 0, wait: 0}, {result: null, at: 0, wait: 0}]);
   const pointer = {x: 0, y: 0, sx: 0, sy: 0};
   let scenes = [], hour = 6, shownHour = 6, mended = false, opened = 0, focused = 0, spin = -.78, peeked = null, mood = null, before = skies[5], after = skies[5], pour = 1, from = 1, toned = 6, drift = 0, seenScroll = scrollY, rush = 0, stir = [.5, .5, 0, 0], was = [.5, .5], press = [0, 0, 0], clear = 1, loose = 1, lensTime = 0, lenses = [];
-  let sky = [...skies[5]], ratio = 1, width = 0, height = 0, density = 1, level = 0, slow = 0, quick = 0, climbs = 0, last = 0, drawn = 0, started = 0, stirred = 0, resting = false, skipped = false, clock = 0, asleep = true, heading, headingKey = "", wordsSize = [1, 1], headingPlace = [0, 0, 1, 1];
-  let fontsReady = false, current = null;
+  let sky = [...skies[5]], ratio = 1, width = 0, height = 0, density = 1, level = 0, last = 0, drawn = 0, started = 0, stirred = 0, resting = false, skipped = false, clock = 0, asleep = true, heading, headingKey = "", wordsSize = [1, 1], headingPlace = [0, 0, 1, 1];
+  let plainTitle = false, fontsReady = false, current = null;
 
   const lerp = (a, b, t) => a + (b - a) * t;
   function multiply(a, b) {
@@ -376,11 +376,12 @@ const stage = (() => {
 
   // The day seen from its newest copy, with the older ones behind it.
   function dayLayout(at, item, time) {
-    const goal = blank(), s = Math.min(at.w / 1.72, at.h / 1.3);
+    // A narrow screen keeps the older copies close, and lets a dropped copy fade before it reaches the side.
+    const goal = blank(), s = Math.min(at.w / 1.72, at.h / 1.3), narrow = ratio < 1, fan = narrow ? .07 : .27;
     for (let i = 0; i < 6; i++) {
       const back = time - (i + 1), g = goal[i];
-      if (back >= -.001) Object.assign(g, {x: at.x - .03 * s + back * .27 * s, y: at.y - .13 * s + back * .235 * s, z: -back * .85, ry: -.34, fade: Math.min(1, 1.25 - back * .13)});
-      else Object.assign(g, {x: at.x + back * 1.5 * s, y: at.y + back * .25 * s, z: -back * 1.5, ry: -.34 + back * .5, fade: Math.max(0, 1 + back * 1.35)});
+      if (back >= -.001) Object.assign(g, {x: at.x - .03 * s + back * fan * s, y: at.y - .13 * s + back * (narrow ? .12 : .235) * s, z: -back * .85, ry: -.34, fade: Math.min(1, 1.25 - back * .13)});
+      else Object.assign(g, {x: at.x + back * (narrow ? .3 : 1.5) * s, y: at.y + back * .25 * s, z: -back * (narrow ? .7 : 1.5), ry: -.34 + back * .5, fade: Math.max(0, 1 + back * (narrow ? 2.4 : 1.35))});
       g.s = s;
       g.show = Math.min(1, Math.max(.16, 1.1 - back * .8));
       g.burst = item.result(i + 1) === "F" && !(mended && i === 5) && Math.abs(back) < .5 ? .26 : 0;
@@ -391,7 +392,7 @@ const stage = (() => {
 
   // All six copies side by side, in line with the columns below them.
   function rowLayout(at) {
-    const goal = blank(), step = at.w / 6, s = Math.min(step * (width < 700 ? 1.62 : 1.22), at.h * .84);
+    const goal = blank(), step = at.w / 6, s = Math.min(step * (width < 700 ? 1.45 : 1.22), at.h * .84);
     for (let i = 0; i < 6; i++) {
       const up = opened === i + 1 || focused === i + 1, x = at.x + (i - 2.5) * step;
       Object.assign(goal[i], {x, y: at.y + (up ? s * .07 : 0), ry: (up ? .42 : .9) - Math.atan2(x, distance), s: s * (up ? 1.08 : 1), z: up ? .25 : 0, fade: 1, lit: opened === i + 1 ? .8 : 0});
@@ -413,7 +414,7 @@ const stage = (() => {
 
   function targets(item) {
     if (!item) return blank();
-    if (peeked !== null) return stackLayout(ratio > 1 ? {x: tall * ratio * .22, y: tall * .1, w: tall * ratio * .42, h: tall * .56} : {x: 0, y: -tall * .2, w: tall * ratio * .72, h: tall * .22});
+    if (peeked !== null) return stackLayout(ratio > 1 ? {x: tall * ratio * .22, y: tall * .1, w: tall * ratio * .42, h: tall * .56} : {x: 0, y: -tall * .37, w: tall * ratio * .6, h: tall * .15});
     const at = placeOf(item.element);
     if (item.layout === "day") return dayLayout(at, item, shownHour);
     if (item.layout === "stack") return stackLayout(at);
@@ -430,8 +431,36 @@ const stage = (() => {
     });
   }
 
-  /* Four levels of effort: smooth edges go first, then size. The title stays sharp at every level. */
-  const levels = [[4, 1], [2, 1], [0, 1], [0, .8]];
+  /* Levels of effort: smooth edges go first, then size. The title stays sharp at every level.
+     The page times its own frames, steps down within a second when they are late, and remembers what worked. */
+  const levels = [[4, 1], [2, 1], [0, 1], [0, .8], [0, .62], [0, .48]];
+  const chip = (() => { try { const more = gl.getExtension("WEBGL_debug_renderer_info"); return String(gl.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch { return ""; } })();
+  const software = /swiftshader|llvmpipe|basic render|software/i.test(chip);
+  const speed = {times: [], tried: [], locked: false, calmFor: 0, climbs: 0, mean: 0};
+  function setLevel(value) {
+    level = Math.max(0, Math.min(levels.length - 1, value));
+    speed.times = []; speed.calmFor = 0; headingKey = "";
+    // Blurring what passes under the floating controls is costly while the whole scene moves.
+    document.documentElement.classList.toggle("lite", level > 1);
+    try { localStorage.setItem("iwy.level", String(level)); } catch { /* Optional. */ }
+  }
+  let known = NaN;
+  try { known = parseInt(localStorage.getItem("iwy.level"), 10); } catch { /* Optional. */ }
+  setLevel(known >= 0 ? known : software ? 5 : /intel|uhd|iris|vega|radeon\(tm\) graphics|mali|adreno/i.test(chip) ? 2 : 1);
+  function judge(passed) {
+    speed.times.push(passed);
+    if (speed.times.length < 40) return;
+    const sorted = speed.times.splice(0).sort((a, b) => a - b), mean = speed.mean = sorted.slice(4, 36).reduce((sum, value) => sum + value) / 32;
+    if (speed.locked) return;
+    if (mean > 20.5) {
+      speed.calmFor = 0;
+      speed.tried.push([level, mean]);
+      // Some browsers hold every page to 30 frames to save power. Drawing less cannot help there.
+      const [first, now] = [speed.tried[0], speed.tried.at(-1)];
+      if (speed.tried.length > 2 && now[0] > first[0] && now[1] > first[1] * .92) { speed.locked = true; setLevel(first[0]); }
+      else if (level < levels.length - 1) setLevel(level + 1);
+    } else if (mean < 17.4 && level > 1 && speed.climbs < 1 && ++speed.calmFor > 30) { speed.climbs++; speed.tried = []; setLevel(level - 1); }
+  }
   let device = null, samples = -1;
   if (window.ResizeObserver) try {
     new ResizeObserver(([entry]) => { const size = entry.devicePixelContentBoxSize?.[0]; device = size && [size.inlineSize, size.blockSize]; }).observe(canvas, {box: "device-pixel-content-box"});
@@ -444,7 +473,7 @@ const stage = (() => {
     if (wide === width && high === height && across === canvas.width && down === canvas.height && edges === samples) return;
     width = wide; height = high; ratio = width / height; density = across / width; samples = edges;
     canvas.width = across; canvas.height = down;
-    document.documentElement.classList.toggle("soft", size < 1);
+    document.documentElement.classList.toggle("soft", size < 1 || plainTitle);
     gl.bindTexture(gl.TEXTURE_2D, behind);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, across, down, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, flat);
@@ -460,7 +489,7 @@ const stage = (() => {
   }
 
   function drawHeading() {
-    if (!heading || !fontsReady || levels[level][1] < 1) return 0;
+    if (!heading || !fontsReady || plainTitle || levels[level][1] < 1) return 0;
     const box = heading.getBoundingClientRect();
     if (box.bottom < 0 || box.top > height || !box.width) return 0;
     const style = getComputedStyle(heading), size = parseFloat(style.fontSize), pad = size * .2;
@@ -475,6 +504,12 @@ const stage = (() => {
       g.font = `${style.fontWeight} ${style.fontStretch === "62.5%" ? "extra-condensed" : ""} ${size}px Archivo, sans-serif`;
       g.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
       const lines = heading.querySelectorAll("span");
+      // Safari's canvas ignores the font's width. The page's own letters are right there, so use those instead.
+      if ([...lines].some(line => Math.abs(g.measureText(line.textContent).width / line.getBoundingClientRect().width - 1) > .06)) {
+        plainTitle = true;
+        document.documentElement.classList.add("soft");
+        return 0;
+      }
       for (const line of lines) {
         const spot = line.getBoundingClientRect(), m = g.measureText("x");
         g.fillText(line.textContent, spot.left - left / density, spot.top - box.top + pad + (spot.height - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent);
@@ -541,14 +576,10 @@ const stage = (() => {
     // Judge speed once the page has settled, and try the better level again if things calm down.
     const passed = now - last;
     started ||= now;
-    if (last && now - started > 2500 && passed < 1000) {
-      if (passed > 36) { slow++; quick = 0; } else { slow = Math.max(0, slow - .5); quick++; }
-      if (slow > 60 && level < levels.length - 1) { level++; slow = 0; }
-      if (quick > 900 && level && climbs < 2) { level--; climbs++; quick = 0; }
-    }
+    if (last && now - started > 700 && passed < 400) judge(passed);
     last = now;
-    // Nothing is happening: every other frame is enough.
-    if (resting && now - stirred > 1200 && drawn && (skipped = !skipped)) return requestAnimationFrame(frame);
+    // Nobody has touched the page for a while: every other frame is enough.
+    if (resting && now - stirred > 20000 && drawn && (skipped = !skipped)) return requestAnimationFrame(frame);
     const gap = Math.min(.05, (now - drawn) / 1000 || .016);
     drawn = now;
     clock += gap;
@@ -587,6 +618,9 @@ const stage = (() => {
       if (before <= .5 && beam.at > .5) { beam.landed = clock; stage.onland?.(beam.result); }
     }
     resting = !beams.some(pair => pair.some(beam => beam.result && beam.at < 1));
+    // Painting a screen takes a moment, so a change to several is spread over several frames.
+    let painted = 0;
+    const drawnOnce = panes[5].key;
     targets(next).forEach((goal, index) => {
       const pane = panes[index];
       if (["x", "y", "z", "s", "fade", "ry", "burst"].some(key => Math.abs(pane[key] - goal[key]) > .004)) resting = false;
@@ -603,11 +637,12 @@ const stage = (() => {
       if (goal.burst > .1 && !pane.cracked) { pane.cracked = true; if (next && next.layout !== "row") stage.onland?.("F"); }
       if (!goal.burst) pane.cracked = false;
       const position = Math.min(6, index + 1), result = next?.result?.(position) || "P", key = [next?.day?.() || "monday", index === 5 && mended ? "P" : result, fontsReady].join();
-      if (index < 6 && next && pane.key !== key) { pane.key = key; const [d, r] = key.split(","); paint(pane.screen, screenFor(position, d, r)); }
+      if (index < 6 && next && pane.key !== key && (painted++ < 1 || !drawnOnce)) { pane.key = key; const [d, r] = key.split(","); paint(pane.screen, screenFor(position, d, r)); }
     });
     draw(next);
     drawLenses(gap);
     requestAnimationFrame(frame);
+    stage.pace = {level, mean: speed.mean, chip, locked: speed.locked};
   }
 
   // Move the air on by one step.

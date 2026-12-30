@@ -24,6 +24,8 @@ MAX_WAITING = 5
 CONFIRM_SECONDS = 120
 AI_DAILY_LIMIT = 40
 CLEANUP_LIMIT = 5
+APPLY_COST = estimate(180, "case")
+APPLY_LIMIT = 3  # Times one case's fix can be put in.
 
 
 class QueueError(ValueError):
@@ -45,7 +47,9 @@ class Queue:
                 id TEXT PRIMARY KEY, visitor TEXT NOT NULL, cancel_hash TEXT NOT NULL,
                 selection TEXT NOT NULL, lock_code TEXT NOT NULL, complaint TEXT NOT NULL,
                 created REAL NOT NULL, queued REAL, started REAL, closed REAL, state TEXT NOT NULL,
-                cancel INTEGER NOT NULL DEFAULT 0, result TEXT)""")
+                cancel INTEGER NOT NULL DEFAULT 0, result TEXT,
+                kind TEXT NOT NULL DEFAULT 'case', source TEXT, decision TEXT, decide_by REAL, cost INTEGER,
+                restarts INTEGER NOT NULL DEFAULT 0)""")
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS visitor_active ON jobs(visitor) WHERE closed IS NULL")
             db.execute("""CREATE TABLE IF NOT EXISTS events (
                 case_id TEXT NOT NULL, seq INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (case_id, seq))""")
@@ -154,6 +158,71 @@ class Queue:
             self.event(db, case_id, "state", state="LISTENING", message="I am choosing a test for the complaint.")
         return case_id, secret
 
+    def apply(self, source, visitor):
+        """Queue one more computer for a fix that a finished case already proved."""
+        from gate3.apply import NotApplicable, plan
+
+        now = self.clock()
+        case_id, secret = token_hex(20), token_urlsafe(32)
+        with self.transaction() as db:
+            self.expiry(db, now)
+            row = self.get(db, source)
+            if row["visitor"] != visitor or row["kind"] != "case":
+                raise QueueError(404, "I could not find that case.")
+            if row["closed"] is None:
+                raise QueueError(409, "The fix is ready when the case ends.")
+            try:
+                plan(json.loads(row["selection"]), json.loads(row["result"]))
+            except (KeyError, NotApplicable):
+                raise QueueError(409, "This case has no proven fix to put in.") from None
+            if not self.admitting(db):
+                raise QueueError(503, "The case worker is unavailable. Try again later.")
+            if db.execute("SELECT 1 FROM jobs WHERE visitor=? AND closed IS NULL", (visitor,)).fetchone():
+                raise QueueError(409, "You already have an active case.")
+            if db.execute("SELECT count(*) FROM jobs WHERE source=? AND started IS NOT NULL", (source,)).fetchone()[0] >= APPLY_LIMIT:
+                raise QueueError(429, "You've put this fix in three times. Start a new case to see more.")
+            if db.execute("SELECT count(*) FROM jobs WHERE closed IS NULL").fetchone()[0] >= MAX_WAITING + 1:
+                raise QueueError(429, "The queue is full. Try again in a few minutes.")
+            date = self.utc_day(now)
+            spent = db.execute("SELECT coalesce(sum(estimate),0), coalesce(sum(CASE WHEN day=? THEN estimate END),0) FROM budget", (date,)).fetchone()
+            if spent[0] + APPLY_COST > self.total_budget or spent[1] + APPLY_COST > self.budget:
+                raise QueueError(429, "Today's budget is used up. The case above still shows the proof.")
+            db.execute("""INSERT INTO budget VALUES(?,0,?) ON CONFLICT(day)
+                       DO UPDATE SET estimate=estimate+excluded.estimate""", (date, APPLY_COST))
+            db.execute("""INSERT INTO jobs(id,visitor,cancel_hash,selection,lock_code,complaint,created,queued,state,kind,source,cost)
+                       VALUES(?,?,?,?,?,?,?,?,'QUEUED','apply',?,?)""",
+                       (case_id, visitor, digest(secret.encode()), row["selection"], row["lock_code"], row["complaint"], now, now, source, APPLY_COST))
+            self.event(db, case_id, "state", state="QUEUED", message="Your copy is next in line.")
+        return case_id, secret
+
+    def source(self, case_id):
+        with self.transaction(write=False) as db:
+            row = self.get(db, self.get(db, case_id)["source"])
+            return json.loads(row["selection"]), json.loads(row["result"])
+
+    def ask(self, case_id, seconds, busy_seconds):
+        """Open the choice between keeping and undoing. It is shorter while someone else waits."""
+        with self.transaction() as db:
+            waiting = db.execute("SELECT count(*) FROM jobs WHERE state='QUEUED' AND closed IS NULL").fetchone()[0]
+            until = self.clock() + (busy_seconds if waiting else seconds)
+            db.execute("UPDATE jobs SET decide_by=? WHERE id=?", (until, case_id))
+            self.event(db, case_id, "decide", by=until)
+            return until
+
+    def decision(self, case_id):
+        with self.transaction(write=False) as db:
+            return self.get(db, case_id)["decision"]
+
+    def decide(self, case_id, secret, choice):
+        with self.transaction() as db:
+            row = self.get(db, case_id)
+            if not compare_digest(digest(secret.encode()), row["cancel_hash"]):
+                raise QueueError(403, "This secret does not match the case.")
+            if row["state"] != "DECIDING" or row["closed"] is not None or row["decision"] not in (None, choice):
+                raise QueueError(409, "The time to choose is over.")
+            db.execute("UPDATE jobs SET decision=? WHERE id=?", (choice, case_id))
+        return self.public(case_id, 0)
+
     def choose(self, case_id, supported, failure=None):
         with self.transaction() as db:
             self.expiry(db, self.clock())
@@ -214,6 +283,16 @@ class Queue:
                 return dict(self.get(db, row["id"])), False
         return None, False
 
+    def start_again(self, case_id):
+        """A worker that died mid-case may start that case over, once."""
+        with self.transaction() as db:
+            row = self.get(db, case_id)
+            if row["restarts"] or row["cancel"] or row["kind"] != "case":
+                return False
+            db.execute("UPDATE jobs SET restarts=1 WHERE id=?", (case_id,))
+            self.event(db, case_id, "notice", message="The worker restarted. I am starting this case again on fresh computers.")
+            return True
+
     def pending(self):
         with self.transaction() as db:
             now = self.clock()
@@ -240,8 +319,8 @@ class Queue:
         if row["started"] is not None:
             result["seconds"] = round(self.clock() - row["started"], 3)
         else:
-            db.execute("""UPDATE budget SET cases=max(0,cases-1),estimate=max(0,estimate-?) WHERE day=?""",
-                       (self.cost, self.utc_day(row["created"])))
+            db.execute("""UPDATE budget SET cases=max(0,cases-?),estimate=max(0,estimate-?) WHERE day=?""",
+                       (row["kind"] == "case", row["cost"] or self.cost, self.utc_day(row["created"])))
         db.execute("UPDATE jobs SET closed=?,state=?,result=? WHERE id=?",
                    (self.clock(), state, encode(result).decode(), case_id))
         self.event(db, case_id, "state", state=state, message=result["message"])
@@ -273,6 +352,10 @@ class Queue:
             result = {"id": case_id, "state": row["state"], "lock_code": row["lock_code"], "queue_place": place,
                       "started_at": row["started"], "server_time": self.clock(),
                       "test": "settle_total" if row["state"] not in ("LISTENING", "NOT_SURE") else None}
+            if row["kind"] == "apply":
+                result.update(kind="apply", source=row["source"])
+                if row["state"] == "DECIDING":
+                    result["decide_by"] = row["decide_by"]
             if row["state"] == "CONFIRMING":
                 result["confirm_by"] = row["created"] + CONFIRM_SECONDS
             if row["closed"] is not None:
@@ -284,7 +367,7 @@ class Queue:
                     result["proof"] = terminal
                 else:
                     result.update({key: terminal[key] for key in ("verdict", "verdict_seconds", "seconds", "cells",
-                                  "fixed_cells", "fix", "reply_difference", "missing_evidence", "outlook") if key in terminal})
+                                  "fixed_cells", "fix", "outcome", "guard", "reply_difference", "missing_evidence", "outlook") if key in terminal})
             result["events"] = [json.loads(event[0]) for event in db.execute(
                 "SELECT value FROM events WHERE case_id=? AND seq>? ORDER BY seq", (case_id, since))]
             return result

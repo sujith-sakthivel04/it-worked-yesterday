@@ -16,7 +16,7 @@ def split_docstring(body):
     return found, body[1:] if found else body
 
 
-def rejection(source):
+def rejection(source, fields=("reference",)):
     if not isinstance(source, str):
         return "expected JSON code string"
     if len(source) > 1200 or len(source.splitlines()) > 15:
@@ -60,7 +60,7 @@ def rejection(source):
             return "not allowed: attribute"
         if isinstance(node, ast.Subscript) and (not isinstance(node.value, ast.Name)
                 or node.value.id not in names or not isinstance(node.slice, ast.Constant)
-                or node.slice.value != "reference"):
+                or node.slice.value not in fields):
             return "not allowed: subscript"
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name):
@@ -72,5 +72,5 @@ def rejection(source):
     return None if original_called else "original reader must be called"
 
 
-def accepted(source):
-    return rejection(source) is None
+def accepted(source, fields=("reference",)):
+    return rejection(source, fields) is None

@@ -12,11 +12,11 @@ Open [the local test page](http://127.0.0.1:8080) when the server is ready. The 
 
 ## Browser API
 
-Create a case with JSON fields `day` (`monday` or `tuesday`), `choice`, `complaint`, and `typed` when the choice is `typed`. The response contains the case ID, lock code, queue place, and one-time cancellation secret. Confirm with `{"test":"settle_total"}`, and cancel with `{"secret":"<cancellation secret>"}`. Poll with the most recent event sequence as `since`. Proof and the lock reveal become available when the case ends.
+Create a case with JSON fields `day` (`monday` or `tuesday`), `choice`, `complaint`, and `typed` when the choice is `typed` (one JSON value) or `own` (one flat JSON object, up to 300 characters and eight fields). The response contains the case ID, lock code, queue place, and one-time cancellation secret. Confirm with `{"test":"settle_total"}`, and cancel with `{"secret":"<cancellation secret>"}`. Poll with the most recent event sequence as `since`. Proof and the lock reveal become available when the case ends.
 
 To verify a reveal, serialize its four fields as JSON with keys sorted alphabetically, no indentation or separator whitespace, and non-ASCII characters escaped. The SHA-256 of those UTF-8 bytes equals the original lock code. The app stores the raw typed string so the check also commits to its spelling and whitespace.
 
-The browser does not choose a verdict. Each result follows three independent runs on a clean checkpoint and a verified recording. Missing recordings produce unknown. The detached worker and scoped lifecycle use one probe at a time. An interrupted worker's successor cleans up its probe before closing the interrupted case and admitting the next one. An in-flight probe operation has a bounded timeout, so cancellation may wait for it to return.
+The browser does not choose a verdict. Each result follows three independent runs on a clean checkpoint and a verified recording. Missing recordings produce unknown. The detached worker and scoped lifecycle use one probe at a time. An interrupted worker's successor deletes its probe and starts the case again once. A second interruption closes the case. An in-flight probe operation has a bounded timeout, so cancellation may wait for it to return.
 
 The current tab keeps its active case and resumes from the saved events after a refresh or dropped connection. A Gate 3 recording plays its stored event gaps at 1× or 8×. A Gate 2 recording shows the finished result and its real duration. Live write requests must use the exact public HTTPS origin saved by setup.
 
@@ -44,13 +44,29 @@ A proven adapter is saved in the Box folder under a name made from the failure a
 
 `terminal` events carry the steps shown on the page. They name the temporary computer and the reply's hash, and leave out the reply, file paths and checkpoint names. Looking ahead, remembering a fix and the `terminal` steps each ran on Fly on 30 December.
 
+## Putting a fix in and taking it out
+
+`POST /api/cases/<id>/apply` queues one more computer for a finished case with a proven fix. Only the visitor who ran the case can do this, up to three times. The worker forks today's copy, runs the failing reply, writes the one change, and runs both replies again. The visitor then has 45 seconds, or 15 while someone else waits, to send `{"secret": "...", "choice": "undo"}` or `"keep"` to `/decide`. Undo restarts the fork, which returns it to its saved copy, and compares a hash of every app and library file with the one taken before the change. Keep, or no answer, leaves the fix in and tests three possible replies on the new version. The fork is deleted at the end, and the shared demo app never changes. Each use reserves $0.025495 and does not use up a case.
+
+A renamed field is repaired only when its value moved unchanged to exactly one new name. The adapter may write only the renamed fields and the reference, and the checks try a second made-up rate so a copied constant cannot pass.
+
+These parts have not run on Fly yet.
+
+## Breaking it on purpose
+
+```powershell
+.\.venv-gate2\Scripts\python.exe -m gate3.tough
+```
+
+This breaks each outside call once, for good, and by killing the worker there, then sends a crowd and random requests at the web server. It writes `gate3/tough.json`, which `gate3.measured` copies onto the page. It uses stand-in computers, so it costs nothing.
+
 ## Estimated spend and latency
 
 Judging runs 4–7 January. Setup accepts a lifetime of 1–240 hours, a cumulative estimate cap up to $5.00, and 1–40 cases per UTC day. The defaults are six hours, $0.30, and four cases per day. The reservation ledger carries spend estimates across setup attempts. A six-hour deployment with the default cap and no prior spend can reserve three cases at $0.034492 each after reserving $0.066 for setup, $0.087126 for idle time, and $0.015 for cleanup. A four-day deployment uses 96 hours and an idle allowance of $1.394016. Setup refuses to create anything when the remaining cap cannot cover one case.
 
 The idle estimate reserves both persistent 20 GB disks at $0.000027 per GB-hour for every hour, plus 5% of the two-Sprite full awake compute and hot storage rate. Using the project rates, that is $0.001080 + 0.05 × $0.268820 = $0.014521 per hour. Case reservations cover case activity separately. The ledger charges the full idle allowance when settling a deployment, including one ended early. The provider spend limits on the persistent Sprites bound sustained incidental traffic under the allocated allowances. This is a planning estimate, and traffic above the idle assumption can exhaust a Sprite's provider limit sooner.
 
-Before creating the patient, setup checks the requested lifetime using a read-only temporary grant, then revokes it. The final child grant has a 14-probe allowance for each whole case the remaining cap can fit. Status reads and caches queue counters only while the controller is running. When it is asleep, status reports the last saved numbers and the UTC access end without waking it.
+Before creating the patient, setup checks the requested lifetime using a read-only temporary grant, then revokes it. The final child grant has a 24-probe allowance for each whole case the remaining cap can fit. Status reads and caches queue counters only while the controller is running. When it is asleep, status reports the last saved numbers and the UTC access end without waking it.
 
 SQLite resets the daily limit in UTC, retains the total budget across days, and refunds cases that close before starting. Test selection has a separate limit of 40 requests per UTC day. Failed probe cleanup backs off and stops admissions after five failures. Operator cleanup remains available. A probe denied for credit or plan limits leaves the verdict unverified and offers the recorded case.
 

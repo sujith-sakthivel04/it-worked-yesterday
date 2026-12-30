@@ -5,6 +5,7 @@ import json
 
 from gate2.adapter import accepted
 from gate2.fixtures import digest, encode
+from gate3.rename import editable
 from gate3.scenario import sensitive
 
 
@@ -35,7 +36,8 @@ class Memory:
                 return None
             note = json.loads(self.box.download(found))
             code, saved = note["code"], note["saved"]
-            if (note["pattern"] != shape or not accepted(code) or sensitive(code, self.secret)
+            gone = [field for field, _, now in shape["changed"] if now == "missing"]
+            if (note["pattern"] != shape or not accepted(code, editable(gone)) or sensitive(code, self.secret)
                     or not isinstance(note["case"], str)):
                 return None
             return {"code": code, "case": note["case"][:12], "saved": datetime.fromisoformat(saved).date().isoformat()}

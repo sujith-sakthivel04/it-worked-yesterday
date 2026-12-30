@@ -31,9 +31,9 @@ HOME = Path(ROOT)
 class TrialProbe(Probe):
     module = "gate3.trial"
 
-    def run(self, action, data):
+    def run(self, action, data, **how):
         started = monotonic()
-        result = super().run(action, data)
+        result = super().run(action, data, **how)
         self.lab.report(computer=self.name, command=asked(action, data), lines=answered(action, result),
                         seconds=round(monotonic() - started, 2))
         return result

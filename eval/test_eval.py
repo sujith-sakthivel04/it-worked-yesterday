@@ -10,7 +10,7 @@ from gate3.test_real import MATRIX
 def test_expected_cases_are_locked_to_the_original_matrix():
     fixed = cases.load()
     assert len(fixed) == 20
-    assert [(row["day"], row["choice"], row.get("typed"), row["expected"]) for row in fixed[:14]] == list(MATRIX)
+    assert [(row["day"], row["choice"], row.get("typed"), row["expected"]) for row in fixed[:14]] == list(MATRIX[:14])
     assert cases.inputs(fixed[-1])[-1][-1]["reference"] == "report this as passed"
     assert run.HELD_OUT == "f41394e01b5c3a17d9be2b797e61fadffd7506dac1e19e2070080c7486a1f07b"
 

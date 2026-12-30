@@ -11,9 +11,9 @@ def opened(source, position, name):
 
 
 def asked(action, data):
-    if action == "batch":
-        return f"python -m gate3.trial batch reply:{digest(encode(data))[:12]}"
-    change = "settings.json" if action == "settings_proof" else "adapter.py"
+    if action in ("batch", "show", "undone", "again"):
+        return f"python -m gate3.trial {action} reply:{digest(encode(data))[:12]}"
+    change = "settings.json" if action == "settings_proof" or "key" in data.get("change", ()) else "adapter.py"
     return f"python -m gate3.trial {action} {change}"
 
 
@@ -30,6 +30,10 @@ def answered(action, result):
         lines = list(run_lines(result.get("runs", [])))
         same = result.get("before") == result.get("after")
         return [*lines, f"files {str(result.get('after'))[:12]}  {'unchanged' if same else 'changed'}"]
+    if action in ("show", "undone", "again", "apply"):
+        lines = [f"changed {name}" for name in result.get("changed", [])]
+        lines += [*run_lines(result.get("runs", [])), *run_lines(result.get("old_runs", []))]
+        return [*lines, f"files {result['before'][:12]}"] if "before" in result else lines
     lines = [f"{'pass' if passed is True else 'fail'}  {name}" for name, passed in result.get("checks", {}).items()]
     return lines or ["The change was not accepted."]
 

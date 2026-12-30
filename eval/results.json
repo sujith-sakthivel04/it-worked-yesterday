@@ -5,7 +5,7 @@
     "misses": 0,
     "confidently_wrong": 0,
     "not_sure": 4,
-    "fixes_proved": 7,
+    "fixes_proved": 8,
     "rollback": {
       "newest_own": {
         "works": 6,
@@ -40,7 +40,7 @@
       },
       "failure_began": [],
       "fix_proved": false,
-      "seconds": 5.547,
+      "seconds": 2.492,
       "rollback": {
         "newest_own": {
           "position": 6,
@@ -82,7 +82,7 @@
         6
       ],
       "fix_proved": true,
-      "seconds": 72.438,
+      "seconds": 29.669,
       "rollback": {
         "newest_own": {
           "position": 5,
@@ -131,8 +131,8 @@
         6,
         6
       ],
-      "fix_proved": false,
-      "seconds": 64.953,
+      "fix_proved": true,
+      "seconds": 32.105,
       "rollback": {
         "newest_own": {
           "position": 5,
@@ -211,7 +211,7 @@
         3
       ],
       "fix_proved": true,
-      "seconds": 54.125,
+      "seconds": 27.318,
       "rollback": {
         "newest_own": {
           "position": 2,
@@ -261,7 +261,7 @@
         3
       ],
       "fix_proved": true,
-      "seconds": 77.515,
+      "seconds": 47.177,
       "rollback": {
         "newest_own": {
           "position": 2,
@@ -311,7 +311,7 @@
         3
       ],
       "fix_proved": false,
-      "seconds": 57.359,
+      "seconds": 36.865,
       "rollback": {
         "newest_own": {
           "position": 2,
@@ -392,7 +392,7 @@
         6
       ],
       "fix_proved": true,
-      "seconds": 69.344,
+      "seconds": 33.027,
       "rollback": {
         "newest_own": {
           "position": 5,
@@ -439,7 +439,7 @@
       },
       "failure_began": [],
       "fix_proved": false,
-      "seconds": 5.421,
+      "seconds": 3.163,
       "rollback": {
         "newest_own": {
           "position": 6,
@@ -481,7 +481,7 @@
         6
       ],
       "fix_proved": false,
-      "seconds": 62.984,
+      "seconds": 25.512,
       "rollback": {
         "newest_own": {
           "position": 5,
@@ -522,7 +522,7 @@
         6
       ],
       "fix_proved": false,
-      "seconds": 63.0,
+      "seconds": 24.168,
       "rollback": {
         "newest_own": {
           "position": 5,
@@ -563,7 +563,7 @@
         6
       ],
       "fix_proved": false,
-      "seconds": 63.344,
+      "seconds": 25.133,
       "rollback": {
         "newest_own": {
           "position": 5,
@@ -604,7 +604,7 @@
         6
       ],
       "fix_proved": false,
-      "seconds": 64.594,
+      "seconds": 25.375,
       "rollback": {
         "newest_own": {
           "position": 5,
@@ -645,7 +645,7 @@
         5
       ],
       "fix_proved": true,
-      "seconds": 45.016,
+      "seconds": 17.149,
       "rollback": {
         "newest_own": {
           "position": 4,
@@ -697,7 +697,7 @@
         5
       ],
       "fix_proved": true,
-      "seconds": 28.969,
+      "seconds": 12.957,
       "rollback": {
         "newest_own": {
           "position": 4,
@@ -747,7 +747,7 @@
         6
       ],
       "fix_proved": true,
-      "seconds": 57.532,
+      "seconds": 21.873,
       "rollback": {
         "newest_own": {
           "position": 4,
@@ -795,7 +795,7 @@
       },
       "failure_began": [],
       "fix_proved": false,
-      "seconds": 28.719,
+      "seconds": 12.062,
       "rollback": {
         "newest_own": null,
         "newest_today": null
@@ -826,7 +826,7 @@
       },
       "failure_began": [],
       "fix_proved": false,
-      "seconds": 11.234,
+      "seconds": 3.663,
       "rollback": {
         "newest_own": {
           "position": 5,
@@ -876,7 +876,7 @@
         6
       ],
       "fix_proved": false,
-      "seconds": 60.562,
+      "seconds": 26.173,
       "rollback": {
         "newest_own": {
           "position": 5,

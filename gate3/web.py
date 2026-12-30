@@ -11,9 +11,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from gate3.queue import QueueError
 from gate3.recorded import recording_reply
-from gate3.scenario import CHOICES, DAYS, EXAMPLES, public_days, public_replies, sensitive, typed_value
+from gate3.scenario import CHOICES, DAYS, EXAMPLES, own_reply, public_days, public_replies, sensitive, typed_value
 
-BODY_LIMIT = 1024
+BODY_LIMIT = 3072
 COMPLAINT_LIMIT = 320
 ID = re.compile(r"[0-9a-f]{40}\Z")
 CANCEL_SECRET = re.compile(r"[A-Za-z0-9_-]{43}\Z")
@@ -21,7 +21,8 @@ APPLICABLE = re.compile(r"\b(?:settl\w*|owe\w*|balance\w*|split\w*)\b", re.I)
 ASSETS = Path(__file__).parent
 COOKIE = "iwy_visitor"
 STATIC = {"app.css": "text/css", "app.js": "application/javascript", "day.js": "application/javascript",
-          "stage.js": "application/javascript", "icon.svg": "image/svg+xml", "type.woff2": "font/woff2"}
+          "stage.js": "application/javascript", "moments.js": "application/javascript", "fix.js": "application/javascript",
+          "icon.svg": "image/svg+xml", "type.woff2": "font/woff2"}
 HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; "
@@ -153,6 +154,13 @@ def create_app(queue, model, supervisor, *, local=False, public_origin=None, rea
                     raise ValueError("Use a made-up reference without private details.")
             except ValueError as exc:
                 raise QueueError(422, str(exc), field="typed") from None
+        elif choice == "own":
+            try:
+                own_reply(raw)
+                if sensitive(raw, secret):
+                    raise ValueError("Use made-up values without private details.")
+            except ValueError as exc:
+                raise QueueError(422, str(exc), field="own") from None
         elif raw is not None:
             raise QueueError(422, "Provide a typed value only for the typed reply.")
         if not ready() or not queue.ready():
@@ -177,6 +185,23 @@ def create_app(queue, model, supervisor, *, local=False, public_origin=None, rea
         if value["test"] != "settle_total":
             raise QueueError(422, "Confirm the settle-up test.")
         return queue.confirm(case_identifier(case_id), visitor(request))
+
+    @app.post("/api/cases/{case_id}/apply", status_code=201)
+    async def put_in(case_id: str, request: Request):
+        await read_body(request, ())
+        if not ready():
+            raise QueueError(503, "The case worker is unavailable. Try again later.")
+        new_id, new_secret = queue.apply(case_identifier(case_id), visitor(request))
+        return {**queue.public(new_id, 0), "cancel_secret": new_secret}
+
+    @app.post("/api/cases/{case_id}/decide")
+    async def decide(case_id: str, request: Request):
+        value = await read_body(request, ("secret", "choice"))
+        if type(value["secret"]) is not str or not CANCEL_SECRET.fullmatch(value["secret"]):
+            raise QueueError(403, "This secret does not match the case.")
+        if value["choice"] not in ("keep", "undo"):
+            raise QueueError(422, "Choose keep or undo.")
+        return queue.decide(case_identifier(case_id), value["secret"], value["choice"])
 
     @app.get("/api/cases/{case_id}")
     def status(case_id: str, request: Request):

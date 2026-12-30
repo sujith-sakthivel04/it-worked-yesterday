@@ -35,7 +35,7 @@ def fingerprint():
     return fingerprint_hash.hexdigest()
 
 
-def one(trip, payload, *, extra_signatures=()):
+def one(trip, payload, *, extra_signatures=(), expected=TEST["balances_cents"], reference=None):
     from fastapi.testclient import TestClient
     from patient.trip_kitty.app import create_app
 
@@ -45,7 +45,7 @@ def one(trip, payload, *, extra_signatures=()):
         with replay(payload) as url, TestClient(create_app(database, url), raise_server_exceptions=False) as client:
             response = client.get("/settle", params={"trip": trip}, headers={"accept": "application/json"})
             if response.status_code == 200 and response.json() == {
-                    "balances_cents": TEST["balances_cents"], "reference": str(payload["reference"])}:
+                    "balances_cents": expected, "reference": reference or str(payload.get("reference"))}:
                 return ["P", None]
             if response.status_code == 422:
                 reason = response.json().get("detail")

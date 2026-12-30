@@ -167,6 +167,7 @@ function enterScene(name) {
   if (name === "game") { stage.fix(false); showRound(); }
   if (name === "solve") { stage.fix(false); showTests(); }
   if (name === "fly" || name === "dawn") { stage.lanes([], []); stage.fix(false); }
+  if (name === "best") { stage.lanes([], []); if (showing.at >= 0) drawBest(); }
   if (name === "case") hooks.scene?.();
 }
 
@@ -393,7 +394,9 @@ function renderScore() {
   el("case-pick").oninput = event => { pick(event.target.value - 1); tone("tick"); };
   el("score").onpointermove = event => { const at = event.target.dataset?.at; if (at !== undefined && Number(at) !== el("case-pick").value - 1) pick(Number(at)); };
   pick(1);
-  const live = measured.live;
+  const live = measured.live, tough = measured.tough;
+  if (tough) update(el("tough-record"), "Then we broke it on purpose. We cut off Fly, Box or Groq at " + tough.outages + " different moments, and it still answered in " + tough.outages_answered +
+    ". We killed the server at " + tough.kills + ", and it finished " + tough.kills_answered + " of them after a restart. The rest said they weren't sure or had stopped. Wrong answers: " + tough.wrong + ". Computers left running: " + tough.wrong + ".");
   update(el("live-record"), "On real Fly computers so far: " + live.cases + " cases, " + live.right_cause + " with the right cause and " +
     live.fixed + " with a proven fix. One AI fix failed its checks, and one case stopped when a saved reply couldn't be read.");
 }
@@ -425,7 +428,7 @@ function renderStages(journey, finished) {
 
 function renderPredict(journey, finished) {
   const box = el("predict");
-  box.hidden = finished || journey.finishedRecording || journey.state === "QUEUED";
+  box.hidden = finished || journey.finishedRecording || journey.state === "QUEUED" || !!journey.verdict && !journey.guess;
   const locked = !!journey.verdict;
   if (box.hidden || box.journey === journey && box.guess === journey.guess && box.locked === locked) return;
   box.journey = journey;
@@ -750,8 +753,8 @@ function showFlight() {
 const dawnLight = () => el("dawn").getBoundingClientRect().top < innerHeight * .42;
 
 /* The menu: each chapter has its own light, and the sky shows it. */
-const CHAPTERS = [["desk", "Now", 6], ["fly", "Go back", 5], ["try", "Replay a day", 7], ["solve", "Be the agent", 8], ["guess", "Beat the AI", 9],
-  ["results", "Results", 10], ["check", "Check your own", 11], ["how", "How it works", 12], ["dawn", "Tomorrow", 2.7]];
+const CHAPTERS = [["desk", "Now", 6], ["fly", "Go back", 5], ["best", "What it does", 7], ["try", "Replay a day", 8], ["how", "How it works", 12],
+  ["results", "Results", 10], ["check", "Check your own", 11], ["solve", "Be the agent", 7], ["guess", "Beat the AI", 9], ["dawn", "Tomorrow", 2.7]];
 // Without the glass the page keeps one dark background, so its words stay light.
 const bright = light => light <= 6 || stage.ready && (light === 9 || light === 11);
 function openMenu() {
@@ -799,12 +802,13 @@ function glide(top, long) {
 const flyTo = share => el("fly").offsetTop + (el("fly").offsetHeight - innerHeight) * share;
 const TOUR = [
   ["This is your computer right now. Settle-up crashed.", 4200, () => { go("desk", 900); setHour(6); }],
-  ["You could go back. Most copies are still broken, and each one costs you more of today.", 11500, () => glide(flyTo(.76), 11000)],
-  ["So open all six copies at once.", 4200, () => glide(flyTo(1), 3000)],
-  ["Send yesterday's reply through each one, then today's. Watch where the glass cracks.", 7000, () => { go("try", 1300); setTimeout(() => aimBench(true), 1500); }],
-  ["Neither change broke it alone. One small fix lets both replies through.", 6500, () => { if (!picked.fixed) el("try-fix").click(); }],
-  ["Reading the changes got 1 case in 20. Running the copies got all 20.", 7500, () => { go("results", 1400); sweep(); }],
-  ["Your day stays. Tomorrow it will work.", 5000, () => go("dawn", 1800)]];
+  ["You could go back. Most copies are still broken, and each one costs you more of today.", 9000, () => glide(flyTo(.76), 8600)],
+  ["So open all six copies at once.", 3600, () => glide(flyTo(1), 2800)],
+  ["It finds the cause, proves a fix, warns you early and remembers. This part is a real recording.", 6500, () => { go("best", 1000); if (showing.ready) playBest(BEST.findIndex(moment => moment.saved)); }],
+  ["Send yesterday's reply through each one, then today's. Watch where the glass cracks.", 6500, () => { go("try", 1300); setTimeout(() => aimBench(true), 1500); }],
+  ["Neither change broke it alone. One small fix lets both replies through.", 5000, () => { if (!picked.fixed) el("try-fix").click(); }],
+  ["Reading the changes got 1 case in 20. Running the copies got all 20.", 6800, () => { go("results", 1400); sweep(); }],
+  ["Your day stays. Tomorrow it will work.", 4200, () => go("dawn", 1800)]];
 function sweep() {
   const run = touring.run;
   let at = 0;
@@ -837,7 +841,7 @@ function startTour(first = 0) {
   };
   if (first === 1) scrollTo({top: flyTo(0), behavior: "instant"});
   if (first === 2) scrollTo({top: flyTo(.76), behavior: "instant"});
-  if (first === 4) { go("try", 900); aimBench(true); }
+  if (first === 5) { go("try", 900); aimBench(true); }
   play(first);
 }
 function stopTour() {
@@ -848,7 +852,7 @@ function stopTour() {
 }
 
 /* The tour's button is its 45 seconds, one line each. Point at a second to start from there. */
-const LEGS = ["The crash", "Going back", "Six copies at once", "Both replies", "The fix", "The results", "Tomorrow"];
+const LEGS = ["The crash", "Going back", "Six copies at once", "What it does", "Both replies", "The fix", "The results", "Tomorrow"];
 const tourLength = TOUR.reduce((sum, row) => sum + row[1], 0);
 const legStart = at => TOUR.slice(0, at).reduce((sum, row) => sum + row[1], 0) / tourLength;
 const legAt = share => TOUR.findLastIndex((row, at) => legStart(at) <= share);
@@ -967,20 +971,30 @@ hooks.journey = (journey, finished) => {
   renderPredict(journey, finished);
   hooks.scene = () => {
     if (resting.name !== "case") return;
-    const lane = name => HOURS.map((_, index) => laneResult(journey, name, index + 1) || null);
-    const own = lane("own"), today = lane("today"), fixed = journey.fixed.length === 2 && journey.fixed.every(result => result === "P");
+    const {own, today, fixed, shown} = lanesOf(journey);
     if (hooks.drawn !== journey) { hooks.drawn = journey; stage.lanes([], []); }
-    hooks.lane = today.map((result, index) => fixed && index === 5 ? "P" : result || own[index] || "-");
+    hooks.lane = shown;
     hooks.day = journey.info.day;
-    stage.lanes(fixed ? patched(own) : own, fixed ? patched(today) : today);
+    stage.lanes(own, today);
     stage.fix(fixed);
     stage.open(journey.active);
   };
   hooks.scene();
+  const callout = el("callout"), label = journey.label;
+  callout.hidden = finished || !label;
+  // The label says what the plain status line says, with more detail. Screen readers keep the status line.
+  el("doing").classList.toggle("sr-only", !callout.hidden && !pendingCancel);
+  if (label && callout.label !== label) {
+    callout.label = label;
+    update(callout.firstElementChild, label.title);
+    update(callout.lastElementChild, label.text || "");
+    if (!calm.matches) callout.firstElementChild.animate([{fontVariationSettings: '"wdth" 118, "wght" 300'}, {fontVariationSettings: '"wdth" 75, "wght" 800'}], {duration: 480, easing: "cubic-bezier(.2, 1, .3, 1)"});
+  }
   if (journey.heard !== journey.opened) { if (journey.heard !== undefined && !finished) tone("open"); journey.heard = journey.opened; }
 };
 hooks.answer = (journey, verdict, repaired) => {
   renderRollback(journey, verdict, repaired);
+  renderPut(journey, repaired);
   const guess = el("your-guess");
   guess.hidden = !journey.guess || !Object.hasOwn(whys, verdict);
   update(guess, guess.hidden ? "" : "You guessed “" + NAMES[journey.guess].toLowerCase() + "”. " + (journey.guess === verdict ? "You were right." : "Not this time."));
@@ -1003,6 +1017,7 @@ stage.scene(el("solve-slot"), {layout: "row", day: () => solving.item?.day || "m
   return seen.length ? seen.includes("F") ? "F" : "P" : "-"; }});
 stage.scene(el("fly-slot"), {layout: "flight", day: () => "monday",
   result: position => position > 2 ? "F" : "P", flight});
+stage.scene(el("best-slot"), {layout: "row", day: () => showing.journey?.info.day || "monday", result: position => showing.shown?.[position - 1] || "-"});
 stage.scene(el("dawn-slot"), {layout: "stack", day: () => "monday", result: () => "P"});
 stage.scene(el("case-slot"), {layout: "row", day: () => hooks.day || "monday", result: position => hooks.lane?.[position - 1] || "-"});
 setHour(6);
@@ -1014,13 +1029,14 @@ el("begin-again").onclick = beginSetup;
 el("begin-again").hidden = backup;
 function follow() {
   // The section nearest the middle of the window takes the glass, and the sky decides the text colour.
-  const near = [["day", "day-slot"], ["fly", "fly-slot"], ["dawn", "dawn-slot"], ["solve", "solve-slot"], ["try", "try-slot"], ["game", "game-slot"], ["case", "case-slot"]].map(([name, id]) => {
+  const near = [["day", "day-slot"], ["fly", "fly-slot"], ["dawn", "dawn-slot"], ["solve", "solve-slot"], ["try", "try-slot"], ["best", "best-slot"], ["game", "game-slot"], ["case", "case-slot"]].map(([name, id]) => {
     const box = el(id).getBoundingClientRect();
     return [box.width && box.bottom > 0 && box.top < innerHeight ? Math.abs(box.top + box.height / 2 - innerHeight / 2) : Infinity, name];
   }).sort((a, b) => a[0] - b[0])[0];
   if (near[0] < innerHeight) enterScene(near[1]);
   const start = screen === "start";
   if (start) showFlight();
+  if (showing.ready && showing.at < 0 && bestInView()) playBest(BEST.findIndex(moment => moment.saved));
   document.body.classList.toggle("away", scrollY > innerHeight * .6);
   const here = start ? CHAPTERS.findLast(([id]) => !el(id).hidden && el(id).getBoundingClientRect().top < innerHeight * .5) || CHAPTERS[0] : null;
   let light = here ? here[2] : 13;
@@ -1030,6 +1046,7 @@ function follow() {
   if (!el("menu").open) document.body.dataset.sky = bright(light) ? "day" : "night";
   sounding = light;
   update(el("where"), here ? here[1] : screen === "setup" ? "New case" : "Case");
+  for (const link of el("chapters").children) link.hidden = el(link.dataset.id).hidden;
   for (const link of el("chapters").children) if (link.dataset.id === here?.[0]) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current");
   const done = start ? scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight) * 6 : 6;
   document.querySelectorAll(".sheets i").forEach((sheet, index) => sheet.classList.toggle("on", index <= done));
@@ -1141,6 +1158,25 @@ request("/api/measured").then(value => { measured = value; const dared = /^#solv
   }
 }).catch(() => {
   for (const id of ["try", "solve", "guess", "results"]) el(id).hidden = true;
+  follow();
 });
+// Without recordings there is nothing to show here.
+request("/api/recorded").then(value => { fillBest(value.cases || [value.case]); follow(); }).catch(() => { el("best").hidden = true; });
 const linked = /^#case=([0-9a-f]{40})$/.exec(location.hash);
 if (linked && !backup) openCase(linked[1]);
+
+/* Open the page with #speed at the end of the address to see how fast it draws. */
+if (location.hash === "#speed") {
+  const shown = document.body.appendChild(node("p", "Measuring", "pace"));
+  let frames = 0, since = performance.now(), worst = 0, last = since;
+  const count = now => {
+    frames++; worst = Math.max(worst, now - last); last = now;
+    if (now - since > 1000) {
+      const pace = stage.pace || {};
+      shown.textContent = Math.round(frames * 1000 / (now - since)) + " frames a second · slowest " + Math.round(worst) + " ms · level " + pace.level + (pace.locked ? " held" : "") + " · " + pace.chip;
+      frames = worst = 0; since = now;
+    }
+    requestAnimationFrame(count);
+  };
+  requestAnimationFrame(count);
+}

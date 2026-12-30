@@ -41,7 +41,7 @@ function fixtureServer() {
   const assets = {"/": ["index.html", "text/html"], "/app.css": ["app.css", "text/css"],
     "/app.js": ["app.js", "application/javascript"], "/day.js": ["day.js", "application/javascript"],
     "/icon.svg": ["icon.svg", "image/svg+xml"], "/type.woff2": ["type.woff2", "font/woff2"],
-    "/stage.js": ["stage.js", "application/javascript"], "/api/measured": ["measured.json", "application/json"]};
+    "/stage.js": ["stage.js", "application/javascript"], "/fix.js": ["fix.js", "application/javascript"], "/moments.js": ["moments.js", "application/javascript"], "/api/measured": ["measured.json", "application/json"]};
   const http = createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
@@ -344,7 +344,9 @@ test("the same page displays real saved case evidence and handles interrupted vi
       }
       assert.match(await read("solve-tally"), new RegExp("^" + count + " of " + count + " proven"));
       // The glass has to line up with the words on it, also beside a scrollbar.
-      assert.ok(await tab.evaluate("!stage.ready || Math.abs(el('stage').width / devicePixelRatio - document.documentElement.clientWidth) < 1"));
+      // A slow computer draws fewer pixels, but the picture still covers the whole page.
+      assert.ok(await tab.evaluate("!stage.ready || Math.abs(el('stage').clientWidth - document.documentElement.clientWidth) < 1"));
+      assert.ok(await tab.evaluate("!stage.ready || (share => share > .45 && share < 1.01)(el('stage').width / devicePixelRatio / document.documentElement.clientWidth)"));
       await tab.evaluate("scrollTo({top: flyTo(0.3), behavior: 'instant'})");
       await until(async () => await read("fly-hour") === "13:15");
       assert.equal(await tab.evaluate("document.querySelectorAll('#fly-list .lost').length"), 3);
@@ -353,7 +355,7 @@ test("the same page displays real saved case evidence and handles interrupted vi
       await key("ArrowLeft");
       assert.match(await read("clock-says"), /^15:40/);
       await key("m");
-      assert.equal(await tab.evaluate("el('menu').open && el('chapters').children.length"), 9);
+      assert.equal(await tab.evaluate("el('menu').open && el('chapters').children.length"), 10);
       await tab.evaluate("el('chapters').children[5].click()");
       assert.equal(await tab.evaluate("el('menu').open"), false);
       await until(async () => await read("where") === "Results");
@@ -365,7 +367,7 @@ test("the same page displays real saved case evidence and handles interrupted vi
       await key("m");
       assert.match(await tab.evaluate(`(() => {
         const button = document.querySelector("#menu [data-tour]"), box = button.querySelector(".ticks").getBoundingClientRect();
-        button.dispatchEvent(new PointerEvent("pointermove", {pointerType: "mouse", clientX: box.left + box.width * .75, clientY: box.top + 9}));
+        button.dispatchEvent(new PointerEvent("pointermove", {pointerType: "mouse", clientX: box.left + box.width * .8, clientY: box.top + 9}));
         const says = button.querySelector("small").textContent;
         button.click();
         return says + " / " + el("tour-says").textContent;
@@ -483,20 +485,34 @@ test("the same page displays real saved case evidence and handles interrupted vi
       current.recorded = samples.both_together;
       await watch();
       await until(() => seen("speed-eight"));
+      // Each named moment jumps to its own place in the recording and says what happened there.
+      await click("pause");
+      await tab.evaluate("[...el('chapter-marks').querySelectorAll('button')].find(item => /Finds the cause/.test(item.textContent)).click()");
+      assert.match(await read("callout"), /It took both\..*The AI had no say/s);
+      assert.match(await tab.evaluate("document.querySelector('#chapter-marks .now').textContent"), /Finds the cause/);
+      await click("pause");
       await click("speed-eight");
       await until(() => seen("answer"), 16000);
       assert.match(await read("recorded-controls"), /Recorded real run/);
       assert.equal(await read("e"), "✓ works");
+      // The four moments near the top play real parts of the saved cases.
+      await tab.evaluate("fillBest([replay.saved]); el('back-live').click(); follow()");
+      assert.equal(await seen("best"), true);
+      assert.deepEqual(await tab.evaluate("[...el('best-words').children].filter(item => !item.hidden).map(item => item.firstChild.textContent)"), ["Finds it", "Fixes it"]);
+      await tab.evaluate("scrollTo({top: el('best').offsetTop, behavior: 'instant'}); follow(); el('best-words').children[0].click()");
+      await until(async () => await read("best-title") === "It took both.", 15000);
+      await click("best-open");
+      assert.equal(await tab.evaluate("screen + mode"), "investigaterecorded");
     });
 
-    await t.test("360px does not scroll the page sideways and keeps the film scrollable", async () => {
+    await t.test("360px does not scroll the page sideways and shows every copy without scrolling", async () => {
       await click("back-live");
       await tab.send("Emulation.setDeviceMetricsOverride", {width: 360, height: 800, deviceScaleFactor: 1, mobile: true});
       await start();
       await until(() => seen("film-scroll"));
       assert.ok(await tab.evaluate("document.documentElement.scrollWidth <= innerWidth"));
       assert.equal(await tab.evaluate(`(() => { const jump = newJourney({day: 'monday'}); ['FREEZING', 'PROVING', 'CLOSED'].forEach((state, seq) => consume(jump, {type: 'state', seq: seq + 1, state, message: ''})); return jump.stage; })()`), 5);
-      assert.ok(await tab.evaluate("el('film-scroll').scrollWidth > el('film-scroll').clientWidth"));
+      assert.ok(await tab.evaluate("[...el('film').querySelectorAll('th, td')].every(cell => { const box = cell.getBoundingClientRect(); return box.width > 40 && box.left >= 0 && box.right <= innerWidth; })"));
       assert.equal(await tab.evaluate("el('film-scroll').tabIndex"), 0);
       await tab.evaluate("el('film-scroll').focus()");
       await tab.send("Input.dispatchKeyEvent", {type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9});
@@ -535,7 +551,7 @@ test("static backup replays and opens proof at both widths from its own subfolde
     const assets = {"/project/": ["index.html", "text/html"], "/project/app.css": ["app.css", "text/css"],
       "/project/app.js": ["app.js", "application/javascript"], "/project/icon.svg": ["icon.svg", "image/svg+xml"],
       "/project/day.js": ["day.js", "application/javascript"], "/project/type.woff2": ["type.woff2", "font/woff2"],
-      "/project/stage.js": ["stage.js", "application/javascript"], "/project/api/measured.json": ["api/measured.json", "application/json"],
+      "/project/stage.js": ["stage.js", "application/javascript"], "/project/fix.js": ["fix.js", "application/javascript"], "/project/moments.js": ["moments.js", "application/javascript"], "/project/api/measured.json": ["api/measured.json", "application/json"],
       "/project/api/days.json": ["api/days.json", "application/json"],
       "/project/api/recorded.json": ["api/recorded.json", "application/json"]};
     const http = createServer((request, response) => {

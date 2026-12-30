@@ -16,7 +16,19 @@ A strict checker reads the code before it runs. The code must have exactly two t
 Inside the function use only assignments to plain local names, if, return, comparisons, and/or/not, dict literals and constants. The only calls allowed are dict, type, isinstance, str, original_read_rate, and .get on a local name. The only subscript key allowed is "reference". At most 15 lines.
 Local names must not start with an underscore. To copy the payload, use dict(payload), because .copy() is not allowed. Never use raise, try, import, loops, comprehensions, f-strings, regular expressions or any other call. Do not write your own validation. original_read_rate already rejects bad values, so pass every value you do not convert to it unchanged.
 Compare old_reply with new_reply to find the field whose type changed. Copy the payload, convert only that field and only when it has the new type, then return original_read_rate(copy). True and False are not numbers here and must reach original_read_rate unchanged.
+RENAMED_FIELDS
 If earlier_attempts is present, those programs failed for the reason given. Fix that reason and do not repeat them."""
+
+
+def adapter_message(moved=None):
+    """The same rules every time. A renamed field adds one instruction and one more key the adapter may write."""
+    if not moved:
+        return ADAPTER_SYSTEM_MESSAGE.replace("RENAMED_FIELDS\n", "")
+    keys = " and ".join(f'"{key}"' for key in dict.fromkeys(("reference", *moved)))
+    renamed = "\n".join(f'The field "{field}" now arrives as "{name}". When "{field}" is missing and "{name}" is present, '
+                        f'set "{field}" on the copy from .get("{name}"). Never write a fixed value.' for field, name in moved.items())
+    return (ADAPTER_SYSTEM_MESSAGE.replace("RENAMED_FIELDS", renamed)
+            .replace('The only subscript key allowed is "reference".', f"The only subscript keys allowed are {keys}."))
 
 
 class Box:
@@ -97,10 +109,10 @@ class Groq:
         value = self.ask(LOOK_AHEAD_MESSAGE, {"reader": original, "reply": reply, "changes": options}, 1024)
         return value["replies"]
 
-    def propose(self, original, old, new, failure, earlier_attempts):
+    def propose(self, original, old, new, failure, earlier_attempts, moved=None):
         evidence = {"original_reader": original, "old_reply": old, "new_reply": new, "failure_signature": failure}
         if earlier_attempts:
             evidence["earlier_attempts"] = earlier_attempts
-        value = self.ask(ADAPTER_SYSTEM_MESSAGE, evidence, 2048)
+        value = self.ask(adapter_message(moved), evidence, 2048)
         if isinstance(value, dict) and set(value) == {"code"} and isinstance(value["code"], str):
             return value["code"]

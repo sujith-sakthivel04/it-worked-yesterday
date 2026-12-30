@@ -6,7 +6,8 @@ from time import monotonic, sleep
 
 from gate1.connectors import ConnectorError
 from gate2.fixtures import TEST, encode
-from gate3.investigate import Cancelled, Investigator
+from gate3.apply import BUSY_SECONDS, DECIDE_SECONDS, Application, plan
+from gate3.investigate import Cancelled, ComputerUnavailable, Investigator
 from gate3.memory import Memory
 from gate3.queue import CASE_SECONDS
 from gate3.recorded import scrub
@@ -44,8 +45,7 @@ def load_recorded(path):
         return json.loads(path.read_bytes())
 
 
-class ComputerUnavailable(Exception):
-    """The platform declined a temporary computer before evidence was collected."""
+PAUSES = (2, 5)  # Seconds between tries when Box does not answer.
 
 
 class BoxUnavailable(Exception):
@@ -54,7 +54,7 @@ class BoxUnavailable(Exception):
 
 def frozen(box_factory, baseline, case_id, selection, check):
     # A repeated upload finds the identical file. A hash mismatch is never retried.
-    for pause in (2, 5, None):
+    for pause in (*PAUSES, None):
         try:
             box = box_factory()
             return box, freeze(box, baseline, case_id, selection)
@@ -69,6 +69,15 @@ class Runtime:
     def __init__(self, queue, box_factory, model, lab_factory, baseline, original, *, hold, secret=""):
         self.queue, self.box_factory, self.model, self.lab_factory = queue, box_factory, model, lab_factory
         self.baseline, self.original, self.hold, self.secret = baseline, original, hold, secret
+
+    def decided(self, case_id, check, pause):
+        until = self.queue.ask(case_id, DECIDE_SECONDS, BUSY_SECONDS)
+        while self.queue.clock() < until:
+            check()
+            if choice := self.queue.decision(case_id):
+                return choice
+            pause(.4)
+        return self.queue.decision(case_id)
 
     def work(self):
         job, recovery = self.queue.claim()
@@ -95,7 +104,17 @@ class Runtime:
         try:
             self.hold("--for", "10m")
             check()
-            if recovery:
+            if recovery and self.queue.start_again(case_id):
+                lab.cleanup()  # Whatever the last worker left open goes first.
+                recovery = False
+            if recovery and job["kind"] == "apply":
+                output["message"] = "The worker restarted. I deleted your copy. The shared app didn't change."
+            elif job["kind"] == "apply":
+                wanted = plan(*self.queue.source(case_id))
+                engine = Application(lab, emit, check, lambda check, pause: self.decided(case_id, check, pause))
+                output = scrub(engine.run(6, wanted), self.secret)
+                state = "CLOSED" if output["outcome"] in ("kept", "undone") else "FAILED"
+            elif recovery:
                 output["message"] = "The worker restarted. I closed its computer, but could not finish the interrupted case."
             else:
                 emit("state", state="FREEZING", message="I am checking the frozen replies from the simulated service.")

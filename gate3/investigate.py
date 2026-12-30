@@ -1,5 +1,7 @@
 """Measure sealed checkpoints and recordings without knowing the visitor's choices."""
 
+from contextlib import contextmanager
+import sys
 from time import monotonic
 
 from core_logic import investigate
@@ -7,9 +9,11 @@ from gate2.adapter import rejection
 from gate2.case import MAX_ATTEMPTS, batch_result, repair_history
 from gate2.fixtures import PROOFS, SIGNATURE, TEST, digest, encode
 from gate3.memory import pattern
+from gate3.rename import editable, moves, written
 from gate3.scenario import Recording, sensitive
 from gate3.trial import SIGNATURES
 
+AI_ATTEMPTS = 3
 MESSAGES = {
     "cannot_reproduce": "Settle-up worked in all three attempts on today's copy.",
     "not_sure": "I could not verify enough evidence to tell what broke settle-up.",
@@ -22,6 +26,45 @@ MESSAGES = {
 
 class Cancelled(Exception):
     pass
+
+
+class ComputerUnavailable(Exception):
+    """The platform declined a temporary computer before evidence was collected."""
+
+
+@contextmanager
+def steady(lab, checkpoint, check):
+    """Open a computer. One failed start or one failed delete is tried again, because clouds hiccup."""
+    for last in (False, True):
+        manager = lab.open(checkpoint)
+        try:
+            probe = manager.__enter__()
+            break
+        except (Cancelled, ComputerUnavailable, TimeoutError):
+            raise
+        except Exception:
+            if last:
+                raise
+            check()
+    try:
+        yield probe
+    except BaseException:
+        if not manager.__exit__(*sys.exc_info()):
+            raise
+    else:
+        try:
+            manager.__exit__(None, None, None)
+        except Exception:
+            lab.cleanup()
+
+
+def measure(probe, action, data, check):
+    """Run one measurement. If the computer never answered, restart it and ask once more. A real result is never repeated."""
+    result = probe.run(action, data)
+    if set(result) - {"probe"} == {"error"}:
+        check()
+        result = probe.run(action, data)
+    return result
 
 
 def differences(old, new):
@@ -94,7 +137,7 @@ class Investigator:
             self.cache[position, None] = self.observe(position, requested, None)
             return
         self.check()
-        with self.lab.open(self.checkpoints[position]) as probe:
+        with steady(self.lab, self.checkpoints[position], self.check) as probe:
             self.opened_probe(position)
             for index in indices:
                 self.check()
@@ -110,7 +153,7 @@ class Investigator:
     def observe(self, position, index, probe):
         recording = self.recordings[index]
         measured_at = monotonic()
-        batch = probe.run("batch", recording.payload) if probe and recording else {}
+        batch = measure(probe, "batch", recording.payload, self.check) if probe and recording else {}
         self.check()
         runs = batch.get("runs", [])
         result = batch_result(batch)
@@ -157,6 +200,12 @@ class Investigator:
             old, new = recordings[decision["old_reply"]].payload, recordings[-1].payload
             details["reply_difference"] = differences(old, new)
             details["replies"] = {"old": old, "new": new}
+            # A field that only got a new name can be read again without guessing. Other outside changes are left alone.
+            if moves(old, new):
+                outcome = self.repair(name, decision)
+                details.update(outcome)
+                message += (" A field was only renamed, so I added an adapter. It passed all seven checks." if outcome.get("checks")
+                            else " I did not find a repair that passed every check.")
         elif name == "not_sure":
             details["missing_evidence"] = ("Today's reply was not recorded." if recordings[-1] is None else
                                            "One or more required runs could not be verified.")
@@ -184,7 +233,7 @@ class Investigator:
 
     def try_replies(self, position, names, *, with_today=False):
         """Run possible replies on one clean copy, and today's reply as well when it is still needed."""
-        with self.lab.open(self.checkpoints[position]) as probe:
+        with steady(self.lab, self.checkpoints[position], self.check) as probe:
             self.opened_probe(position)
             for name in names:
                 self.check()
@@ -265,7 +314,7 @@ class Investigator:
         later = self.futures[name]
         signature = self.cache[today, self.recordings[later].sha256]["signature"]
         if signature == SIGNATURE:
-            found.update(self.mend(True, reply, self.options[name][1], signature, range(MAX_ATTEMPTS)))
+            found.update(self.mend(True, reply, self.options[name][1], signature, ()))
 
     def settings_candidates(self, old_position):
         if old_position not in self.snapshot_metadata or self.today not in self.snapshot_metadata:
@@ -288,50 +337,55 @@ class Investigator:
         old = self.recordings[decision["old_reply"]].payload
         new = self.recordings[-1].payload
         signature = self.cache[self.today, self.recordings[-1].sha256]["signature"]
-        adapter = name == "both_together"
-        candidates = range(MAX_ATTEMPTS) if adapter else self.settings_candidates(decision["old_app"])[:MAX_ATTEMPTS]
+        adapter = name != "your_change"
+        candidates = () if adapter else self.settings_candidates(decision["old_app"])[:MAX_ATTEMPTS]
         return self.mend(adapter, old, new, signature, candidates)
+
+    def suggest(self, old, new, signature, moved):
+        """Adapters to test, best first: one that worked before, a few from the AI, and one written by fixed rules."""
+        saved = self.memory.recall(pattern(old, new, signature)) if self.memory else None
+        if saved:
+            self.emit("recalled", case=saved["case"], saved=saved["saved"])
+            yield saved["code"], {"by": "memory", "remembered": {"case": saved["case"], "saved": saved["saved"]}}
+        for _ in range(AI_ATTEMPTS):
+            try:
+                code = self.model.propose(self.original, old, new, signature, repair_history(self.attempts),
+                                          **({"moved": moved} if moved else {}))
+            except Exception:
+                self.emit("notice", message="The AI couldn't be reached. I'll use the fixed rules instead.")
+                break
+            yield code, {"by": "ai"}
+        yield written(moved), {"by": "rules"}
 
     def mend(self, adapter, old, new, signature, candidates):
         self.phase("FIXING", "I am looking for one narrow repair.")
+        moved = moves(old, new) or {}
         shape = pattern(old, new, signature)
-        saved = self.memory.recall(shape) if adapter and self.memory else None
-        if saved:
-            self.emit("recalled", case=saved["case"], saved=saved["saved"])
         required = PROOFS if adapter else tuple("library_unchanged" if key == "upgraded_library" else key for key in PROOFS)
-        for candidate in candidates:
+        for candidate in self.suggest(old, new, signature, moved) if adapter else candidates:
             self.check()
             attempt = {"number": len(self.attempts) + 1}
             self.attempts.append(attempt)
             args = {"old": old, "new": new}
             if adapter:
-                if saved:
-                    code = saved["code"]
-                    attempt["remembered"] = {"case": saved["case"], "saved": saved["saved"]}
-                    saved = None
-                else:
-                    # Use only completed attempts as feedback. The new attempt has no result yet.
-                    try:
-                        code = self.model.propose(self.original, old, new, signature, repair_history(self.attempts[:-1]))
-                    except Exception:
-                        code = None
-                self.check()
+                code, origin = candidate
+                attempt.update(origin)
                 blocked = isinstance(code, str) and sensitive(code, self.secret)
-                rule = "not allowed: credential or address" if blocked else rejection(code)
+                rule = "not allowed: credential or address" if blocked else rejection(code, editable(moved))
                 attempt["code"] = "[redacted]" if blocked else code if isinstance(code, str) else ""
                 if rule:
                     attempt["failed_check"] = rule
                     self.emit("fix_attempt", number=attempt["number"], result="rejected", failed_check=rule)
                     continue
-                args["code"] = code
+                args.update(code=code, moved=moved, signature=signature)
             else:
                 key, previous, library = candidate
                 attempt.update(key=key, previous=previous)
                 args.update(key=key, previous=previous, library=library, signature=signature)
             self.phase("PROVING", "I am checking the repair on a clean copy of today.")
-            with self.lab.open(self.checkpoints[self.today]) as probe:
+            with steady(self.lab, self.checkpoints[self.today], self.check) as probe:
                 self.opened_probe(self.today)
-                proof = probe.run("prove" if adapter else "settings_proof", args)
+                proof = measure(probe, "prove" if adapter else "settings_proof", args, self.check)
             self.emit("computer_closed", position=self.today + 1)
             self.check()
             checks = proof.get("checks", {})

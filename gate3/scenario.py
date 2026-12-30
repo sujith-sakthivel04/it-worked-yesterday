@@ -8,15 +8,16 @@ import re
 from secrets import token_hex
 
 from gate2.fixtures import CHECKPOINTS, REPLY_PATH, VERSIONS, capture_payload, digest, encode, reply
+from gate3.rename import NAME
 
 SETTINGS = tuple(f"settings-{suffix}" for suffix in (1, 2, 3, 4, 5, "today"))
 TIMES = ("09:10", "10:00", "11:30", "13:15", "15:40", "Now")
 NOTES = ("Morning copy", "Notes edited", "Late morning copy", "Packing note", "Meetup note", "Poster and expense")
 DAYS = {"monday": CHECKPOINTS, "tuesday": SETTINGS}
 PINS = {"monday": VERSIONS, "tuesday": (VERSIONS[0],) * 6}
-CHOICES = ("unchanged", "number", "renamed", "not_recorded", "typed")
+CHOICES = ("unchanged", "number", "renamed", "not_recorded", "typed", "own")
 CHOICE_NAMES = ("Same as before", "The reference arrives as a number", "A field was renamed",
-                "Nothing was recorded", "Type your own value")
+                "Nothing was recorded", "Type your own value", "Write the whole reply")
 EXAMPLES = (
     "Settle-up worked before, now it crashes.",
     "Please check how much Asha and Dev owe.",
@@ -52,6 +53,34 @@ def typed_value(raw):
     return value
 
 
+def own_reply(raw):
+    """A visitor's whole reply. It is only ever data: small, flat, and replayed to the demo app by a local server."""
+    if type(raw) is not str or len(raw) > 300:
+        raise ValueError("Keep the reply under 300 characters.")
+
+    def once(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError
+        return dict(pairs)
+
+    try:
+        value = json.loads(raw, object_pairs_hook=once)
+    except (ValueError, RecursionError):
+        raise ValueError('Write one JSON object, like {"currency": "INR", "price": 83.2, "reference": "1042"}.') from None
+    if type(value) is not dict or not 1 <= len(value) <= 8:
+        raise ValueError("Use one JSON object with one to eight fields.")
+    for name, item in value.items():
+        if not NAME.match(name):
+            raise ValueError("Field names can use letters, digits, - and _, up to 30 characters.")
+        if type(item) not in (str, int, float, bool, type(None)) or type(item) is str and len(item) > 40:
+            raise ValueError("Each field needs plain text up to 40 characters, a number, true, false or null.")
+        if type(item) in (int, float) and not (isfinite(item) and abs(item) <= 1_000_000_000):
+            raise ValueError("Keep numbers under a billion.")
+        if sensitive(name) or type(item) is str and sensitive(item):
+            raise ValueError("Use made-up values without credentials, addresses, or file paths.")
+    return value
+
+
 def public_days():
     return [{"id": name, "name": name.title(), "checkpoints": [
         {"position": i, "time": at, "note": note}
@@ -70,6 +99,8 @@ def lock_choice(day, choice, raw, *, salt=None):
 
 
 def service_reply(choice, raw):
+    if choice == "own":
+        return own_reply(raw) if raw != "null" else None
     if choice == "not_recorded":
         return None
     payload = reply("number" if choice == "number" else "string")

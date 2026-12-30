@@ -113,7 +113,8 @@ function addOptions() {
     input.addEventListener("change", toggleTyped);
     label.append(input, node("strong", choice.label));
     if (choice.id === "unchanged") label.append(node("span", "Nothing is broken yet. The agent looks ahead.", "reply-hint"));
-    if (choice.reply !== null && choice.id !== "typed") label.append(node("code", JSON.stringify(choice.reply)));
+    if (choice.reply !== null && !["typed", "own"].includes(choice.id)) label.append(node("code", JSON.stringify(choice.reply)));
+    else if (choice.id === "own") label.append(node("span", "Tested for real, as data.", "reply-hint"));
     else if (choice.id === "not_recorded") label.append(node("code", "No reply to replay"));
     el("reply-options").append(label);
   }
@@ -127,10 +128,17 @@ function toggleTyped() {
   el("typed-field").hidden = !enabled;
   el("typed").required = enabled;
   el("typed").disabled = !enabled;
+  const whole = new FormData(el("case-form")).get("choice") === "own";
+  el("own-field").hidden = !whole;
+  el("own").required = whole;
+  el("own").disabled = !whole;
+  const normal = catalogue.replies.find(item => item.id === "unchanged")?.reply;
+  if (whole && !el("own").value && normal) el("own").value = JSON.stringify(normal, null, 2);
   if (new FormData(el("case-form")).get("choice") !== "unchanged" && el("complaint").value === aheadComplaint) {
     el("complaint").value = catalogue.examples[0] || "";
   }
   typedError("");
+  typedError("", "own");
   previewTyped();
 }
 
@@ -148,10 +156,10 @@ function previewTyped() {
   } catch { /* The server supplies the validation message when the form is submitted. */ }
 }
 
-function typedError(message) {
-  update(el("typed-error"), message);
-  el("typed").setAttribute("aria-invalid", message ? "true" : "false");
-  if (message) el("typed").focus();
+function typedError(message, field = "typed") {
+  update(el(field + "-error"), message);
+  el(field).setAttribute("aria-invalid", message ? "true" : "false");
+  if (message) el(field).focus();
 }
 
 function newJourney(info = {}) {
@@ -281,6 +289,7 @@ function consume(journey, event) {
       note(journey, "I found", event.message);
       break;
   }
+  hooks.event?.(journey, event);
 }
 
 function updateJourney(journey, value) {
@@ -379,7 +388,7 @@ function showFrame(position) {
   const frame = el("frame-" + position);
   if (!frame) return;
   const label = el("film").querySelector("th").offsetWidth;
-  el("film-scroll").scrollLeft = frame.offsetLeft - label - 12;
+  if (el("film-scroll").scrollWidth > el("film-scroll").clientWidth) el("film-scroll").scrollLeft = frame.offsetLeft - label - 12;
 }
 
 function renderFilm(journey, done) {
@@ -518,6 +527,7 @@ function showPreserved(proof, journey) {
 }
 
 function reasonWithoutFix(verdict, proof) {
+  if (proof.attempts?.length && verdict !== "cannot_reproduce") return "No proposed fix passed all seven checks.";
   if (verdict === "outside_change") return "The earlier reply works here. We didn't change your app to accommodate this reply.";
   if (verdict === "either_one") return "Undoing only your change is not enough. The new reply also breaks the old app.";
   if (verdict === "cannot_reproduce") return proof.outlook?.result === "fragile" ? "I couldn't prove a safe fix for that reply. Your app still works today." : "The checks passed, so there was nothing to fix.";
@@ -542,7 +552,7 @@ function renderReveal(value) {
   const knownDay = catalogue.days.find(item => item.id === reveal.day);
   const knownReply = catalogue.replies.find(item => item.id === reveal.choice);
   const pairs = [["Day", knownDay?.name || reveal.day], ["Reply", knownReply?.label || reveal.choice], ["Salt", reveal.salt]];
-  if (reveal.typed !== null && reveal.typed !== undefined) pairs.splice(2, 0, ["Typed value", reveal.typed]);
+  if (reveal.typed !== null && reveal.typed !== undefined) pairs.splice(2, 0, [reveal.choice === "own" ? "Whole reply" : "Typed value", reveal.typed]);
   el("reveal-data").replaceChildren(...pairs.flatMap(([key, text]) => [node("dt", key), node("dd", text)]));
   update(el("lock-check"), "Checking the lock code…");
   verifyLock(reveal, value.lock_code).then(ok => {
@@ -683,7 +693,9 @@ async function newCase(event) {
   const form = new FormData(el("case-form"));
   const data = {day: form.get("day"), choice: form.get("choice"), complaint: el("complaint").value};
   if (data.choice === "typed") data.typed = el("typed").value;
+  if (data.choice === "own") data.typed = el("own").value;
   typedError("");
+  typedError("", "own");
   el("submit").disabled = true;
   notice("I'm choosing a test for your complaint.");
   try {
@@ -696,7 +708,7 @@ async function newCase(event) {
     accept(value);
     beginPoll();
   } catch (error) {
-    if (error.field === "typed") { notice(""); typedError(error.message); }
+    if (error.field) { notice(""); typedError(error.message, error.field); }
     else notice(error.message + (error.status === 429 || error.status === 503 ? " Use Watch a recorded case to see a finished run." : ""));
     el("submit").disabled = false;
   }
@@ -752,23 +764,27 @@ function showSeek() {
   const events = replay.events, length = events.length ? events.at(-1).at - replay.base : 0;
   el("seek").value = length ? Math.min(1000, Math.round(replay.elapsed / length * 1000)) : 0;
   el("seek").setAttribute("aria-valuetext", shortTime(replay.elapsed));
+  hooks.seek?.(replay);
 }
 
 function seek(share) {
+  if (replay?.events.length) seekTo((replay.events.at(-1).at - replay.base) * share);
+}
+
+function seekTo(seconds) {
   if (!replay?.events.length) return;
   clearTimeout(replayTimer);
   const old = replay.journey;
   replay.journey = newJourney(old.info);
   replay.journey.guess = old.guess;
   replay.journey.rang = replay.journey.answerFocused = true;
-  Object.assign(replay, {elapsed: (replay.events.at(-1).at - replay.base) * share, index: 0, finished: false, wall: performance.now()});
+  Object.assign(replay, {elapsed: seconds, index: 0, finished: false, wall: performance.now()});
   el("pause").hidden = false;
   while (replay.index < replay.events.length && replay.events[replay.index].at - replay.base <= replay.elapsed) {
     consume(replay.journey, replay.events[replay.index++]);
   }
   if (replay.index >= replay.events.length) return recordedFinal();
   renderJourney(replay.journey);
-  el("seek").focus({preventScroll: true});
   showSeek();
   if (!replay.paused) playTick();
 }
@@ -805,6 +821,7 @@ function startRecording(saved, from) {
     const duration = (saved.proof || saved).seconds;
     update(el("recorded-time"), !events.length && duration ? "Finished in " + duration + " seconds" : "");
     notice("");
+    hooks.recording?.(replay);
     if (!events.length) recordedFinal();
     else playTick();
 }
@@ -872,7 +889,7 @@ function showProof() {
     body.append(node("h3", "Fix attempts"));
     for (const attempt of proof.attempts || []) {
       const details = node("details");
-      details.append(node("summary", "Fix " + attempt.number + " · " + (attempt.failed_check ? "rejected" : "passed") + (attempt.remembered ? " · remembered" : "")));
+      details.append(node("summary", "Fix " + attempt.number + " · " + (attempt.failed_check ? "rejected" : "passed") + ({memory: " · remembered", ai: " · written by the AI", rules: " · written by fixed rules, without the AI"}[attempt.by] || (attempt.remembered ? " · remembered" : ""))));
       details.append(node("p", attempt.failed_check ? (checks[attempt.failed_check] || attempt.failed_check) : "All seven checks passed."));
       if (attempt.code) {
         const code = node("pre", attempt.code);
@@ -916,6 +933,7 @@ el("home").onclick = () => {
 };
 el("case-form").addEventListener("submit", newCase);
 el("typed").addEventListener("input", () => { typedError(""); previewTyped(); });
+el("own").addEventListener("input", () => typedError("", "own"));
 el("confirm").onclick = confirm;
 el("cancel-setup").onclick = cancel;
 el("cancel-live").onclick = cancel;

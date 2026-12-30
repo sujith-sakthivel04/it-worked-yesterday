@@ -13,6 +13,8 @@
   <link rel="stylesheet" href="./app.css">
   <script src="./app.js" defer></script>
   <script src="./stage.js" defer></script>
+  <script src="./moments.js" defer></script>
+  <script src="./fix.js" defer></script>
   <script src="./day.js" defer></script>
 </head>
 <body data-screen="start" data-sky="day">
@@ -63,6 +65,20 @@
           <p id="fly-turn" class="fly-turn">So don't go back. Open all six at once.</p>
         </div>
       </section>
+      <section id="best" class="act best" aria-labelledby="best-heading">
+        <h2 id="best-heading" class="sr-only">What the agent does</h2>
+        <div class="best-view">
+          <div id="best-words" class="best-words" role="group" aria-label="Four moments from recorded cases"></div>
+          <div class="best-play">
+            <p id="best-clock" class="best-clock"></p>
+            <div id="best-slot" class="row-slot" aria-hidden="true"></div>
+            <div id="best-copies" class="copies"></div>
+            <div class="best-says"><p id="best-title" class="big-answer"></p><p id="best-text"></p></div>
+            <code id="best-line" class="best-line"></code>
+            <button type="button" class="secondary" id="best-open">Open the whole case here</button>
+          </div>
+        </div>
+      </section>
       <section id="try" class="act" aria-labelledby="try-title">
         <div class="act-head">
           <h2 id="try-title">Shine a reply through the day.</h2>
@@ -90,29 +106,17 @@
         </div>
         <p class="small">We measured these results earlier, on one computer with a stand-in for our AI.</p>
       </section>
-      <section id="solve" class="act" aria-labelledby="solve-title">
-        <div class="act-head">
-          <h2 id="solve-title">Five suspects. Three tests.</h2>
-          <p class="lead">Do the agent's job. Each test sends one reply through one copy, and clears whoever couldn't have done it. Accuse someone as soon as you're sure.</p>
-          <p id="solve-tally" class="solve-tally"></p>
-        </div>
-        <div id="solve-slot" class="row-slot low" aria-hidden="true"></div>
-        <div class="solve">
-          <div>
-            <h3 class="sr-only">Run a test</h3>
-            <div id="tests" class="tests"></div>
-            <div id="solve-says" class="solve-says" role="status"></div>
-          </div>
-          <div id="suspects" class="suspects" role="group" aria-label="Suspects"></div>
-        </div>
-      </section>
-      <section id="guess" class="act" aria-labelledby="guess-title">
-        <div class="act-head">
-          <h2 id="guess-title">Beat the AI.</h2>
-          <p class="lead">Five days. You see what changed, and nothing else. An AI got the same clues.</p>
-        </div>
-        <div id="game-slot" class="row-slot low" aria-hidden="true"></div>
-        <div id="game" class="game"></div>
+      <section id="how" class="act how" aria-labelledby="how-title">
+        <h2 id="how-title">What really happens.</h2>
+        <ol class="steps">
+          <li><h3>Reopen</h3><p>Fly.io Sprites keeps a copy of the computer at six points in the day. The agent opens a fresh one for every test.</p></li>
+          <li><h3>Replay</h3><p>Box holds the replies the outside service sent. Each copy runs with its old reply and with today's.</p></li>
+          <li><h3>Compare</h3><p>Old app or today's app, old reply or new reply. Four results show who broke it. Code decides, not the AI.</p></li>
+          <li><h3>Repair</h3><p>An AI on Groq suggests a small fix. It must pass seven checks, and your day's work must still be there. You approve it, watch it go in, and can undo it. Box remembers it for next time.</p></li>
+          <li><h3>Look ahead</h3><p>Nothing broken yet? The agent tries replies the service could send later. It warns you which one would crash, and proves a fix before that day comes. When a fix goes in, it checks the new version without being asked.</p></li>
+        </ol>
+        <p class="small">The exchange-rate service is simulated, and Trip Kitty is a demo app. The computers, tests and results are real. It can't investigate your own app yet.</p>
+        <div id="your-cases" class="your-cases" hidden><h3>Your cases</h3><ul id="case-list"></ul></div>
       </section>
       <section id="results" class="act" aria-labelledby="results-title">
         <div class="act-head">
@@ -125,6 +129,7 @@
         <p id="case-story" class="case-story" aria-live="polite"></p>
         <p class="small">We wrote these 20 cases and ran them on one computer, with a stand-in for our own AI. “AI reading the changes” was one small model with one try per case.</p>
         <p id="live-record" class="live-record"></p>
+        <p id="tough-record" class="live-record"></p>
         <div class="actions"><button type="button" class="secondary" id="save-results">Save all 20 results</button></div>
       </section>
       <section id="check" class="act" aria-labelledby="check-title">
@@ -150,17 +155,29 @@
           </div>
         </div>
       </section>
-      <section id="how" class="act how" aria-labelledby="how-title">
-        <h2 id="how-title">What really happens.</h2>
-        <ol class="steps">
-          <li><h3>Reopen</h3><p>Fly.io Sprites keeps a copy of the computer at six points in the day. The agent opens a fresh one for every test.</p></li>
-          <li><h3>Replay</h3><p>Box holds the replies the outside service sent. Each copy runs with its old reply and with today's.</p></li>
-          <li><h3>Compare</h3><p>Old app or today's app, old reply or new reply. Four results show who broke it. Code decides, not the AI.</p></li>
-          <li><h3>Repair</h3><p>An AI on Groq suggests a small fix. It must pass seven checks, and your day's work must still be there. Box remembers the fix, and the next case tests it first.</p></li>
-          <li><h3>Look ahead</h3><p>Nothing broken yet? The agent tries replies the service could send later. It warns you which one would crash, and proves a fix before that day comes.</p></li>
-        </ol>
-        <p class="small">The exchange-rate service is simulated, and Trip Kitty is a demo app. The computers, tests and results are real. It can't investigate your own app yet.</p>
-        <div id="your-cases" class="your-cases" hidden><h3>Your cases</h3><ul id="case-list"></ul></div>
+      <section id="solve" class="act" aria-labelledby="solve-title">
+        <div class="act-head">
+          <h2 id="solve-title">Five suspects. Three tests.</h2>
+          <p class="lead">Do the agent's job. Each test sends one reply through one copy, and clears whoever couldn't have done it. Accuse someone as soon as you're sure.</p>
+          <p id="solve-tally" class="solve-tally"></p>
+        </div>
+        <div id="solve-slot" class="row-slot low" aria-hidden="true"></div>
+        <div class="solve">
+          <div>
+            <h3 class="sr-only">Run a test</h3>
+            <div id="tests" class="tests"></div>
+            <div id="solve-says" class="solve-says" role="status"></div>
+          </div>
+          <div id="suspects" class="suspects" role="group" aria-label="Suspects"></div>
+        </div>
+      </section>
+      <section id="guess" class="act" aria-labelledby="guess-title">
+        <div class="act-head">
+          <h2 id="guess-title">Beat the AI.</h2>
+          <p class="lead">Five days. You see what changed, and nothing else. An AI got the same clues.</p>
+        </div>
+        <div id="game-slot" class="row-slot low" aria-hidden="true"></div>
+        <div id="game" class="game"></div>
       </section>
       <section id="dawn" class="dawn" aria-labelledby="dawn-title">
         <div class="dawn-view">
@@ -194,6 +211,12 @@
             <output id="typed-preview" for="typed" class="reply-preview" hidden></output>
             <p id="typed-error" class="error" role="alert"></p>
           </div>
+          <div id="own-field" hidden>
+            <label for="own">The service's whole reply</label>
+            <textarea id="own" rows="6" maxlength="300" spellcheck="false" aria-describedby="own-hint own-error"></textarea>
+            <p id="own-hint" class="aside-note">Rename a field, drop one, or change a value. It's only ever read as data.</p>
+            <p id="own-error" class="error" role="alert"></p>
+          </div>
         </fieldset>
         <label for="complaint">What stopped working?</label>
         <textarea id="complaint" required maxlength="320" rows="3"></textarea>
@@ -224,6 +247,7 @@
         <label id="seek-label" class="seek"><span class="sr-only">Move through the recording</span><input id="seek" type="range" min="0" max="1000" value="0"></label>
         <button id="back-live" type="button" class="secondary">Back</button>
       </div>
+      <ol id="chapter-marks" class="chapter-marks" aria-label="Key moments in this recording" hidden></ol>
     </aside>
     <section id="investigate" class="wrap" hidden>
       <header class="case-heading">
@@ -231,6 +255,7 @@
         <div class="case-numbers"><time id="elapsed" aria-label="Elapsed case time">0:00</time><span id="computers">Computers opened: 0</span></div>
       </header>
       <div id="case-state" class="case-state">
+        <div id="callout" class="callout" hidden><strong></strong><span></span></div>
         <p id="doing" role="status"></p>
         <div class="actions">
           <button type="button" class="secondary" id="queue-recorded" data-recorded hidden>Watch a recorded case</button>
@@ -271,6 +296,20 @@
       </div>
     </section>
     <section id="answer" class="wrap" hidden>
+      <section id="put-in" class="put-in" aria-labelledby="put-title" hidden>
+        <h2 id="put-title">Put the fix in.</h2>
+        <div id="put-view" class="put-view" hidden>
+          <p id="put-word" class="put-word"></p>
+          <ol id="put-steps" class="put-steps"></ol>
+        </div>
+        <p id="put-says" class="put-says" role="status"></p>
+        <p id="put-time" class="put-time" hidden><span></span></p>
+        <div class="actions">
+          <button type="button" class="primary" id="put-start">Approve the fix</button>
+          <button type="button" class="primary" id="put-undo" hidden>Undo it</button>
+          <button type="button" class="secondary" id="put-keep" hidden>Keep it</button>
+        </div>
+      </section>
       <div id="repair" hidden>
         <p id="repair-text"></p>
         <details><summary>Show the change</summary><pre id="change" tabindex="0"></pre></details>

@@ -1,6 +1,6 @@
 # Evaluation results
 
-**20/20 correct · 0 misses · 0 confidently wrong · 4 not sure · 7 fixes proved**
+**20/20 correct · 0 misses · 0 confidently wrong · 4 not sure · 8 fixes proved**
 
 These are synthetic cases run on a local computer with a stand-in for the AI. They do not represent Fly runs or real-world proof.
 

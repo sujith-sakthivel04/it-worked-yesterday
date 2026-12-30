@@ -7,7 +7,7 @@ import pytest
 
 from gate1.sprites import ApiError, GateError
 from gate3 import live, run
-from gate3.judging import cap_micros, idle_allowance
+from gate3.judging import PROBES_PER_CASE, cap_micros, idle_allowance
 from gate3.queue import CASE_ESTIMATE, Queue, QueueError
 from gate3.test_run import Platform
 from gate3.test_web import enqueue, site, worker
@@ -84,7 +84,7 @@ def test_lifetime_is_checked_after_box_and_before_patient_and_final_quota_uses_c
     def final_token(_api, _controller, _meta, _save, policy):
         order.append("worker-limit")
         assert policy["ttl"] == 240 * 3600
-        assert policy["max_sprites"] == deployment.meta["case_budget"] // CASE_ESTIMATE * 14 > 14
+        assert policy["max_sprites"] == deployment.meta["case_budget"] // CASE_ESTIMATE * PROBES_PER_CASE > PROBES_PER_CASE
         raise GateError("End the offline fixture.")
 
     monkeypatch.setattr(platform, "exec", lambda *_a, **_k: b"", raising=False)

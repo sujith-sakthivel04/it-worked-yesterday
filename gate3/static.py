@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from gate2.fixtures import digest, encode
 from gate3.investigate import MESSAGES
 from gate3.recorded import scrub
-from gate3.scenario import CHOICES, DAYS, EXAMPLES, public_days, public_replies, typed_value
+from gate3.scenario import CHOICES, DAYS, EXAMPLES, own_reply, public_days, public_replies, typed_value
 from gate3.web import HEADERS, STATIC
 
 SOURCE = Path(__file__).resolve().parent
@@ -54,6 +54,8 @@ def verified_recording(path):
             raise ValueError
         if reveal["choice"] == "typed":
             typed_value(reveal["typed"])
+        elif reveal["choice"] == "own":
+            own_reply(reveal["typed"])
         elif reveal["typed"] is not None:
             raise ValueError
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
