@@ -339,6 +339,18 @@ test("the same page displays real saved case evidence and handles interrupted vi
       assert.ok(await seen("tour"));
       await key("Escape");
       assert.equal(await seen("tour"), false);
+      // Pointing at a second on the tour's button starts the tour from that part.
+      await key("m");
+      assert.match(await tab.evaluate(`(() => {
+        const button = document.querySelector("#menu [data-tour]"), box = button.querySelector(".ticks").getBoundingClientRect();
+        button.dispatchEvent(new PointerEvent("pointermove", {pointerType: "mouse", clientX: box.left + box.width * .75, clientY: box.top + 9}));
+        const says = button.querySelector("small").textContent;
+        button.click();
+        return says + " / " + el("tour-says").textContent;
+      })()`), /^0:\d\d The results \/ Reading the changes/);
+      await key("Escape");
+      assert.equal(await seen("tour"), false);
+      assert.equal(await tab.evaluate("document.querySelectorAll('input[type=range]').length === document.querySelectorAll('.string path[d]').length"), true);
       await click("check-run");
       assert.match(await read("check-says"), /isn't a JSON object or list yet/);
       await click("check-sample");

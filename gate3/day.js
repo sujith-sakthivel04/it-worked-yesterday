@@ -806,7 +806,7 @@ function sweep() {
   };
   setTimeout(next, 1700);
 }
-function startTour() {
+function startTour(first = 0) {
   el("menu").close();
   if (!measured) return notice("The tour isn't ready yet. Try again in a moment.");
   if (screen !== "start") el("home").click();
@@ -821,11 +821,14 @@ function startTour() {
     if (at === TOUR.length) return stopTour();
     const [say, wait, act] = TOUR[at];
     update(el("tour-says"), say);
-    el("tour-bar").style.setProperty("--done", (at + 1) / TOUR.length);
+    runTicks(at, run);
     act();
     setTimeout(play, wait, at + 1);
   };
-  play(0);
+  if (first === 1) scrollTo({top: flyTo(0), behavior: "instant"});
+  if (first === 2) scrollTo({top: flyTo(.76), behavior: "instant"});
+  if (first === 4) { go("try", 900); aimBench(true); }
+  play(first);
 }
 function stopTour() {
   if (!touring.on) return;
@@ -834,6 +837,112 @@ function stopTour() {
   el("tour").hidden = true;
 }
 
+/* The tour's button is its 45 seconds, one line each. Point at a second to start from there. */
+const LEGS = ["The crash", "Going back", "Six copies at once", "Both replies", "The fix", "The results", "Tomorrow"];
+const tourLength = TOUR.reduce((sum, row) => sum + row[1], 0);
+const legStart = at => TOUR.slice(0, at).reduce((sum, row) => sum + row[1], 0) / tourLength;
+const legAt = share => TOUR.findLastIndex((row, at) => legStart(at) <= share);
+function ticks(parent, count) {
+  parent.setAttribute("aria-hidden", "true");
+  parent.replaceChildren(...Array.from({length: count}, () => document.createElement("i")));
+  return [...parent.children];
+}
+/* Lines near the point stand up, and those already passed stay lit. */
+function lift(lines, share) {
+  lines.forEach((line, index) => {
+    const away = (index + .5) / lines.length - share;
+    line.style.setProperty("--up", share < 0 ? 0 : Math.exp(-away * away * 130).toFixed(3));
+    line.classList.toggle("lit", away <= 0);
+  });
+}
+const barTicks = ticks(el("tour-bar"), 45);
+function runTicks(at, run) {
+  const start = performance.now(), from = legStart(at), size = TOUR[at][1];
+  const step = now => {
+    if (run !== touring.run) return;
+    const t = Math.min(1, Math.max(0, (now - start) / size));
+    lift(barTicks, from + t * size / tourLength);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+for (const button of document.querySelectorAll("[data-tour]")) {
+  const whole = button.classList.contains("reel"), strip = document.createElement("span");
+  strip.className = "ticks";
+  const lines = ticks(strip, whole ? 45 : 15);
+  button.append(strip);
+  const says = whole && button.appendChild(document.createElement("small"));
+  const rest = () => {
+    button.from = 0;
+    lift(lines, -1);
+    if (says) says.textContent = "Point at a second to start there";
+  };
+  if (says) says.setAttribute("aria-hidden", "true");
+  button.addEventListener("pointermove", event => {
+    if (event.pointerType !== "mouse") return;
+    const box = strip.getBoundingClientRect(), share = Math.min(.999, Math.max(0, (event.clientX - box.left) / box.width));
+    lift(lines, share);
+    // Only the lines choose a second. The words always play the whole tour.
+    if (!says || event.clientY < box.top - 6) { button.from = 0; if (says) says.textContent = "0:00 " + LEGS[0]; return; }
+    button.from = legAt(share);
+    says.textContent = "0:" + String(Math.round(legStart(button.from) * 45)).padStart(2, "0") + " " + LEGS[button.from];
+  });
+  button.addEventListener("pointerleave", rest);
+  rest();
+}
+/* A recorded case shows as its six copies. Hover sends the reply through them, and the last two break. */
+function deck(button) {
+  const row = document.createElement("span");
+  row.className = "deck";
+  row.setAttribute("aria-hidden", "true");
+  row.append(...Array.from({length: 6}, () => document.createElement("i")));
+  button.append(row);
+  return button;
+}
+for (const button of document.querySelectorAll("[data-recorded]")) deck(button);
+new MutationObserver(() => {
+  for (const button of el("recording-options").querySelectorAll("button")) if (!button.querySelector(".deck")) deck(button);
+}).observe(el("recording-options"), {childList: true});
+
+/* Every slider runs on a string. Dragging pulls it, and crossing it with the mouse plucks it. */
+for (const input of document.querySelectorAll('input[type="range"]')) {
+  const holder = document.createElement("span"), svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), line = svg.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "path"));
+  holder.className = "string";
+  svg.setAttribute("aria-hidden", "true");
+  input.replaceWith(holder);
+  holder.append(svg, input);
+  let pull = 0, speed = 0, spot = .5, last = 0, running = false, side = 0;
+  const draw = () => {
+    const wide = svg.clientWidth, middle = svg.clientHeight / 2, x = Math.min(.98, Math.max(.02, spot)) * wide;
+    line.setAttribute("d", `M0 ${middle}Q${x * .55} ${middle} ${x} ${middle + pull}Q${x + (wide - x) * .45} ${middle} ${wide} ${middle}`);
+  };
+  const step = now => {
+    const gap = Math.min(.03, (now - last) / 1000);
+    last = now;
+    // Two short steps keep the fast string steady.
+    for (let half = 0; half < 2; half++) { speed += (-pull * 2600 - speed * 5) * gap / 2; pull += speed * gap / 2; }
+    running = Math.abs(pull) > .15 || Math.abs(speed) > 8;
+    if (!running) pull = speed = 0;
+    draw();
+    if (running) requestAnimationFrame(step);
+  };
+  const pluck = (at, force) => {
+    if (calm.matches) return;
+    spot = at;
+    speed = Math.max(-750, Math.min(750, speed + force));
+    if (!running) { running = true; last = performance.now(); requestAnimationFrame(step); }
+  };
+  input.addEventListener("input", () => pluck((input.value - input.min) / (input.max - input.min), 420));
+  holder.addEventListener("pointermove", event => {
+    if (event.pointerType !== "mouse" || event.buttons) return;
+    const box = holder.getBoundingClientRect(), now = Math.sign(event.clientY - box.top - box.height / 2);
+    if (side && now && now !== side) pluck((event.clientX - box.left) / box.width, now * 600);
+    side = now || side;
+  });
+  holder.addEventListener("pointerleave", () => { side = 0; });
+  if (window.ResizeObserver) new ResizeObserver(draw).observe(svg);
+  draw();
+}
 /* Headings turn into place word by word, like sheets of glass. */
 for (const title of document.querySelectorAll(".act h2, .dawn h2")) {
   title.replaceChildren(...title.textContent.split(" ").flatMap((word, index) => {
@@ -935,7 +1044,7 @@ el("keep-today").onclick = () => { setHour(6, true); tone("good"); };
 el("menu-open").onclick = openMenu;
 el("menu").onclose = () => { document.body.classList.remove("menu-shown"); stage.peek(null); follow(); };
 el("tour-stop").onclick = stopTour;
-for (const button of document.querySelectorAll("[data-tour]")) button.onclick = startTour;
+for (const button of document.querySelectorAll("[data-tour]")) button.onclick = () => startTour(button.from || 0);
 for (const button of document.querySelectorAll("[data-picture]")) button.onclick = () => savePicture(button.dataset.picture);
 el("menu").querySelector("[data-recorded]").addEventListener("click", () => el("menu").close());
 el("to-top").onclick = () => { setHour(6, true); go("desk"); };
@@ -978,7 +1087,14 @@ addEventListener("pointermove", event => {
 el("save-results").onclick = saveResults;
 el("check-run").onclick = checkReplies;
 el("check-sample").onclick = fillSample;
-el("check-swap").onclick = () => { [el("check-old").value, el("check-new").value] = [el("check-new").value, el("check-old").value]; checkReplies(); };
+el("check-swap").onclick = () => { [el("check-old").value, el("check-new").value] = [el("check-new").value, el("check-old").value]; checkReplies();
+  // The two papers pass each other, one in front.
+  if (!calm.matches) ["check-old", "check-new"].forEach((id, index) => {
+    const box = el(id).getBoundingClientRect(), other = el(index ? "check-old" : "check-new").getBoundingClientRect();
+    el(id).animate([{transform: `perspective(70rem) translate3d(${other.left - box.left}px, ${other.top - box.top}px, 0)`},
+      {transform: `perspective(70rem) translate3d(${(other.left - box.left) / 2}px, ${(other.top - box.top) / 2}px, ${index ? 9 : -9}rem) rotateY(${index ? 28 : -28}deg)`}, {transform: "perspective(70rem)"}], {duration: 620, easing: "cubic-bezier(.5, 0, .2, 1)"});
+  });
+};
 for (const id of ["python", "javascript"]) el("in-" + id).onclick = () => { checking.language = id; showAdapter(); };
 el("check-copy").onclick = () => copyText(el("check-code").textContent, "Copied the adapter. Test it with both replies before you use it.");
 el("save-report").onclick = saveReport;

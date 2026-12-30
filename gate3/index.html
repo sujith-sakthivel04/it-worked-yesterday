@@ -300,24 +300,24 @@
     </section>
   </main>
   <dialog id="proof-drawer" aria-labelledby="proof-title">
-    <header><h2 id="proof-title">Proof</h2><form method="dialog"><button class="secondary">Close</button></form></header>
+    <header><h2 id="proof-title">Proof</h2><form method="dialog"><button class="secondary cut" data-word="Close">Close</button></form></header>
     <p>We tested these inputs only.</p>
     <div id="proof-body"></div>
   </dialog>
   <dialog id="recording-picker" aria-labelledby="recording-title">
-    <header><h2 id="recording-title">Choose a recorded case</h2><form method="dialog"><button class="secondary">Close</button></form></header>
+    <header><h2 id="recording-title">Choose a recorded case</h2><form method="dialog"><button class="secondary cut" data-word="Close">Close</button></form></header>
     <div id="recording-options"></div>
   </dialog>
   <dialog id="menu" class="menu" aria-label="Menu">
     <span id="menu-lens" class="menu-lens" data-lens="22" aria-hidden="true"></span>
     <nav id="chapters" class="chapters" aria-label="On this page"></nav>
     <div class="menu-side">
-      <button type="button" data-tour>Play the 45-second tour</button>
-      <button type="button" data-recorded>Watch a recorded case</button>
-      <p class="keys"><kbd>←</kbd> <kbd>→</kbd> move through the day<br><kbd>M</kbd> menu, <kbd>S</kbd> sound, <kbd>T</kbd> tour</p>
+      <button type="button" class="reel" data-tour>Play the 45-second tour</button>
+      <button type="button" class="reel" data-recorded>Watch a recorded case</button>
+      <p class="keys"><kbd>←</kbd> <kbd>→</kbd> move through the day, <kbd>M</kbd> menu, <kbd>S</kbd> sound, <kbd>T</kbd> tour</p>
     </div>
     <form method="dialog"><button class="menu-close" data-lens="99">Close</button></form>
   </dialog>
-  <div id="tour" class="tour" data-lens="26" hidden><p id="tour-says" role="status"></p><button type="button" id="tour-stop">Stop</button><i id="tour-bar" aria-hidden="true"></i></div>
+  <div id="tour" class="tour" data-lens="26" hidden><p id="tour-says" role="status"></p><button type="button" id="tour-stop" class="cut" data-word="Stop">Stop</button><span id="tour-bar" class="ticks" aria-hidden="true"></span></div>
 </body>
 </html>
