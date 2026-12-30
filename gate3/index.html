@@ -19,10 +19,12 @@
   <canvas id="stage" aria-hidden="true"></canvas>
   <a class="skip" href="#main">Skip to the case</a>
   <header class="site-header">
-    <button type="button" class="wordmark" id="home">It worked yesterday</button>
-    <nav aria-label="On this page"><a href="#try">Replay a day</a><a href="#guess">Beat the AI</a><a href="#results">Results</a><a href="#how">How it works</a></nav>
-    <button type="button" id="sound" class="sound" aria-pressed="false">Sound off</button>
-    <!-- mode -->
+    <button type="button" class="wordmark" id="home" data-lens="99">It worked yesterday</button>
+    <div class="island" data-lens="99">
+      <!-- mode -->
+      <button type="button" id="sound" class="sound" aria-pressed="false"><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i><span class="sr-only" id="sound-label">Sound off</span></button>
+      <button type="button" id="menu-open" class="menu-open" aria-haspopup="dialog"><span id="where" class="where">Now</span><span class="sheets" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span><span>Menu</span></button>
+    </div>
   </header>
   <main id="main">
     <p id="page-status" class="page-status" role="status" hidden></p>
@@ -35,6 +37,7 @@
           <div class="actions">
             <button type="button" class="primary" id="begin" disabled>Investigate a broken day</button>
             <button type="button" class="secondary" data-recorded>Watch a recorded case</button>
+            <button type="button" class="secondary" data-tour>Play the 45-second tour</button>
             <!-- live-version -->
           </div>
         </div>
@@ -48,6 +51,18 @@
           </div>
         </div>
       </div>
+      <section id="fly" class="fly" aria-labelledby="fly-title">
+        <div class="fly-view">
+          <h2 id="fly-title" class="sr-only">What you lose by going back</h2>
+          <div id="fly-slot" class="fly-slot" aria-hidden="true"></div>
+          <div class="fly-words">
+            <p id="fly-hour" class="fly-hour">Now</p>
+            <p id="fly-says" class="fly-says">Settle-up crashed. You want yesterday back.</p>
+          </div>
+          <ul id="fly-list" class="fly-list" aria-label="What you made today"></ul>
+          <p id="fly-turn" class="fly-turn">So don't go back. Open all six at once.</p>
+        </div>
+      </section>
       <section id="try" class="act" aria-labelledby="try-title">
         <div class="act-head">
           <h2 id="try-title">Shine a reply through the day.</h2>
@@ -69,10 +84,27 @@
               <button type="button" class="primary" id="try-fix">Slide in the fix</button>
               <button type="button" class="secondary" id="try-again">Send both again</button>
               <button type="button" class="secondary" id="try-live">Run this one for real</button>
+              <button type="button" class="secondary" data-picture="try">Save as a picture</button>
             </div>
           </div>
         </div>
         <p class="small">We measured these results earlier, on one computer with a stand-in for our AI.</p>
+      </section>
+      <section id="solve" class="act" aria-labelledby="solve-title">
+        <div class="act-head">
+          <h2 id="solve-title">Five suspects. Three tests.</h2>
+          <p class="lead">Do the agent's job. Each test sends one reply through one copy, and clears whoever couldn't have done it. Accuse someone as soon as you're sure.</p>
+          <p id="solve-tally" class="solve-tally"></p>
+        </div>
+        <div id="solve-slot" class="row-slot low" aria-hidden="true"></div>
+        <div class="solve">
+          <div>
+            <h3 class="sr-only">Run a test</h3>
+            <div id="tests" class="tests"></div>
+            <div id="solve-says" class="solve-says" role="status"></div>
+          </div>
+          <div id="suspects" class="suspects" role="group" aria-label="Suspects"></div>
+        </div>
       </section>
       <section id="guess" class="act" aria-labelledby="guess-title">
         <div class="act-head">
@@ -103,8 +135,22 @@
           <li><h3>Repair</h3><p>An AI on Groq suggests a small fix. It must pass seven checks, and your day's work must still be there.</p></li>
         </ol>
         <p class="small">The exchange-rate service is simulated, and Trip Kitty is a demo app. The computers, tests and results are real. It can't investigate your own app yet.</p>
-        <div class="actions"><button type="button" class="primary" id="begin-again">Investigate a broken day</button></div>
         <div id="your-cases" class="your-cases" hidden><h3>Your cases</h3><ul id="case-list"></ul></div>
+      </section>
+      <section id="dawn" class="dawn" aria-labelledby="dawn-title">
+        <div class="dawn-view">
+          <div id="dawn-slot" class="dawn-slot" aria-hidden="true"></div>
+          <h2 id="dawn-title">Tomorrow it will work.</h2>
+          <div class="dawn-foot">
+            <p class="lead">Don't roll back your day. Replay it.</p>
+            <div class="actions">
+              <button type="button" class="primary" id="begin-again">Investigate a broken day</button>
+              <button type="button" class="secondary" data-recorded>Watch a recorded case</button>
+              <button type="button" class="secondary" id="to-top">Back to today</button>
+            </div>
+            <p class="small">Built on Fly.io Sprites. Box stores the recordings. Groq picks the test and suggests the fix. Code decides every result.</p>
+          </div>
+        </div>
       </section>
     </section>
     <section id="setup" class="wrap" hidden>
@@ -223,6 +269,7 @@
         <button type="button" class="primary" id="again">Try another day</button>
         <button type="button" class="secondary" id="show-proof">Show proof</button>
         <button type="button" class="secondary" id="save-report">Save the case report</button>
+        <button type="button" class="secondary" data-picture="answer">Save as a picture</button>
         <button type="button" class="secondary" id="share-case" hidden>Copy a link to this case</button>
         <button type="button" class="secondary" id="answer-recorded" data-recorded>Watch a recorded case</button>
       </div>
@@ -237,6 +284,16 @@
     <header><h2 id="recording-title">Choose a recorded case</h2><form method="dialog"><button class="secondary">Close</button></form></header>
     <div id="recording-options"></div>
   </dialog>
-  <footer><div><p>Don't roll back your day. Replay it.</p><p class="small">Built on Fly.io Sprites. Box stores the recordings. Groq picks the test and suggests the fix. Code decides every result.</p></div></footer>
+  <dialog id="menu" class="menu" aria-label="Menu">
+    <span id="menu-lens" class="menu-lens" data-lens="22" aria-hidden="true"></span>
+    <nav id="chapters" class="chapters" aria-label="On this page"></nav>
+    <div class="menu-side">
+      <button type="button" data-tour>Play the 45-second tour</button>
+      <button type="button" data-recorded>Watch a recorded case</button>
+      <p class="keys"><kbd>←</kbd> <kbd>→</kbd> move through the day<br><kbd>M</kbd> menu, <kbd>S</kbd> sound, <kbd>T</kbd> tour</p>
+    </div>
+    <form method="dialog"><button class="menu-close" data-lens="99">Close</button></form>
+  </dialog>
+  <div id="tour" class="tour" data-lens="26" hidden><p id="tour-says" role="status"></p><button type="button" id="tour-stop">Stop</button><i id="tour-bar" aria-hidden="true"></i></div>
 </body>
 </html>

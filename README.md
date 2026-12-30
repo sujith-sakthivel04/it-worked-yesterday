@@ -17,9 +17,12 @@ The start page needs no live case:
 
 - Drag the day back through six sheets of glass, one for each saved copy, and watch what a rollback costs you.
 - Shine yesterday's and today's reply through all six copies. Where the app breaks, the glass cracks. These results were measured earlier.
+- Be the agent: clear five suspects with three tests, using the same measured results.
 - Guess what broke five days, with the same clues we gave an AI.
 
-After a case you can copy a link to it, save a report, or move through the recording with a slider.
+Press T for a 45-second tour, M for the menu, or the arrow keys to move through the day.
+
+After a case you can copy a link to it, save a report or a picture, or move through the recording with a slider.
 
 ## The idea
 

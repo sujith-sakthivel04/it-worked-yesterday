@@ -164,6 +164,8 @@ function enterScene(name) {
   if (name === "day") { stage.lanes([], []); stage.fix(el("desk").dataset.fixed === "true"); }
   if (name === "try") { stage.lanes([], []); aimBench(true); }
   if (name === "game") { stage.fix(false); showRound(); }
+  if (name === "solve") { stage.fix(false); showTests(); }
+  if (name === "fly" || name === "dawn") { stage.lanes([], []); stage.fix(false); }
   if (name === "case") hooks.scene?.();
 }
 
@@ -252,6 +254,82 @@ function renderGame(focus = false) {
   ask.append(title, answers, reveal);
   box.replaceChildren(ask, clues(item));
   if (focus) title.focus({preventScroll: true});
+}
+
+/* Be the agent: each test clears every suspect that could not have caused its result. */
+const signatures = {both_together: ["F", "P", "P"], your_change: ["F", "P", "F"], outside_change: ["F", "F", "P"],
+  either_one: ["F", "F", "F"], cannot_reproduce: ["P", null, null]};
+const tests = [["Today's app", "today's reply", 6, 1], ["The 10:00 app", "today's reply", 2, 1], ["Today's app", "yesterday's reply", 6, 0]];
+const solving = {item: null, seen: [], proven: 0, cases: 0, used: 0, over: false, left: []};
+const tested = (item, at) => (tests[at][3] ? item.lane : beamFor(item.day))[tests[at][2] - 1];
+const standing = () => Object.keys(signatures).filter(name => solving.seen.every(at => !signatures[name][at] || signatures[name][at] === tested(solving.item, at)));
+
+function newCase() {
+  if (!solving.left.length) {
+    solving.left = measured.cases.filter(item => item.day && signatures[item.verdict]?.every((mark, at) => !mark || mark === tested(item, at)));
+    for (let i = solving.left.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [solving.left[i], solving.left[j]] = [solving.left[j], solving.left[i]]; }
+  }
+  Object.assign(solving, {item: solving.left.pop(), seen: [], over: false});
+  renderSolve();
+}
+
+function showTests() {
+  if (resting.name !== "solve" || !solving.item) return;
+  const own = Array(6).fill(null), today = Array(6).fill(null);
+  for (const at of solving.seen) (tests[at][3] ? today : own)[tests[at][2] - 1] = tested(solving.item, at);
+  stage.lanes(own, today);
+}
+
+function renderSolve(said) {
+  const left = standing();
+  el("tests").replaceChildren(...tests.map(([app, reply, position], at) => {
+    const button = node("button", undefined, "answer test"), seen = solving.seen.includes(at);
+    button.type = "button";
+    button.disabled = seen || solving.over;
+    button.append(node("strong", app), node("span", "with " + reply));
+    if (seen) button.append(node("b", ...results[tested(solving.item, at)]));
+    button.onclick = () => {
+      solving.seen.push(at);
+      stage.focus(position);
+      const now = standing().length;
+      renderSolve(now === 1 ? "Only one suspect is left. Accuse them." : left.length === now ? "That cleared nobody." :
+        "That cleared " + (left.length - now) + ". " + now + " could still have done it.");
+      ([...el("tests").children].find(item => !item.disabled) || el("suspects").querySelector(":enabled"))?.focus({preventScroll: true});
+    };
+    return button;
+  }));
+  el("suspects").replaceChildren(...Object.keys(signatures).map(name => {
+    const button = node("button", NAMES[name], "suspect"), clear = !left.includes(name);
+    button.type = "button";
+    if (clear) { button.dataset.clear = ""; button.append(node("span", ", cleared", "sr-only")); }
+    if (solving.over && name === solving.item.verdict) button.dataset.guilty = "";
+    button.disabled = clear || solving.over;
+    button.onclick = () => accuse(name, left.length);
+    return button;
+  }));
+  const words = el("solve-says");
+  words.replaceChildren(node("p", said || "Settle-up crashed, or so they say. Everyone is a suspect."));
+  update(el("solve-tally"), solving.cases ? solving.proven + " of " + solving.cases + " proven, " + solving.used + (solving.used === 1 ? " test" : " tests") + " used" : "");
+  if (solving.over) {
+    const next = node("button", "Next case", "primary");
+    next.type = "button";
+    next.onclick = () => { stage.focus(0); newCase(); el("tests").firstChild.focus({preventScroll: true}); };
+    words.append(next);
+    next.focus({preventScroll: true});
+  }
+  showTests();
+}
+
+function accuse(name, left) {
+  const truth = solving.item.verdict, right = name === truth, used = solving.seen.length;
+  solving.over = true;
+  solving.cases++;
+  solving.used += used;
+  if (right && left === 1) solving.proven++;
+  tone(right ? "good" : "bad");
+  renderSolve(right && left === 1 ? verdicts[truth][0] + " Proven in " + used + (used === 1 ? " test." : " tests.") :
+    right ? "You're right, but that was a guess. " + left + " suspects were still standing." :
+      verdicts[truth][0] + " You accused someone before the tests had cleared the rest.");
 }
 
 /* Results */
@@ -479,6 +557,178 @@ function shatter() {
   source.start();
 }
 
+/* A quiet chord that follows the light in the sky. */
+let hum;
+function ambience() {
+  if (soundOn && !hum) {
+    audio ||= new AudioContext();
+    const level = audio.createGain(), filter = audio.createBiquadFilter();
+    filter.type = "lowpass";
+    level.gain.value = 0;
+    filter.connect(level).connect(audio.destination);
+    hum = {level, filter, waves: [110, 164.8, 220.9].map(pitch => {
+      const wave = audio.createOscillator();
+      wave.type = "sawtooth";
+      wave.frequency.value = pitch;
+      wave.connect(filter);
+      wave.start();
+      return wave;
+    })};
+  }
+  if (!hum) return;
+  const light = stage.light || 6, at = audio.currentTime;
+  hum.level.gain.setTargetAtTime(soundOn && !document.hidden ? .018 : 0, at, .4);
+  hum.filter.frequency.setTargetAtTime(light > 6.5 ? 190 : 760 - light * 70, at, .8);
+  hum.waves[1].frequency.setTargetAtTime(light > 6.5 ? 130.8 : light > 5.5 ? 155.6 : 164.8, at, .8);
+}
+
+/* A picture of the result, made in the browser. */
+function savePicture(from) {
+  const out = node("canvas"), g = out.getContext("2d");
+  out.width = 1600;
+  out.height = 840;
+  if (!stage.photo(g)) { g.fillStyle = "#2B0D0D"; g.fillRect(0, 0, 1600, 840); }
+  const title = el(from === "try" ? "try-verdict" : "verdict").textContent;
+  const line = from === "try" ? measuredCase() ? "Measured earlier on one computer." : "" :
+    mode === "recorded" ? "A recorded real run." : document.querySelector(".mode")?.textContent === "LOCAL TEST" ? "A local test." : "A live run on Fly.io Sprites.";
+  g.fillStyle = "#FFF8F1";
+  let size = 176;
+  do g.font = "800 extra-condensed " + (size -= 6) + "px Archivo, sans-serif"; while (g.measureText(title).width > 1450 && size > 60);
+  g.fillText(title, 72, 700);
+  g.font = "600 32px Archivo, sans-serif";
+  g.fillText(line, 76, 772);
+  g.textAlign = "right";
+  g.fillText("It Worked Yesterday", 1526, 772);
+  out.toBlob(blob => {
+    const link = node("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "it-worked-yesterday.png";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    notice("Saved it-worked-yesterday.png.");
+  });
+}
+
+/* Scrolling flies back through the day */
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const FLY = [["09:10", "It works. Your whole day is gone."], ["10:00", "It works. The library upgrade went with it."],
+  ["11:30", "Still broken. The packing note is gone."], ["13:15", "Still broken. The meetup note is gone."],
+  ["15:40", "Still broken. Your poster and a new expense just vanished."], ["Now", "Settle-up crashed. You want yesterday back."]];
+const MADE = [["Trip notes", 2], ["Library upgrade", 3], ["Packing note", 4], ["Meetup note", 5], ["Poster", 6], ["New expense", 6]];
+function flight() {
+  const box = el("fly").getBoundingClientRect(), gone = Math.min(1, Math.max(0, -box.top / Math.max(1, box.height - innerHeight)));
+  // Rest on each copy for a moment, then move to the one before it.
+  const raw = Math.min(5, gone / .72 * 5.3), step = Math.floor(raw), part = Math.min(1, Math.max(0, (raw - step - .35) / .65));
+  return {hour: 6 - step - part * part * (3 - 2 * part), turn: Math.min(1, Math.max(0, (gone - .76) / .2))};
+}
+function showFlight() {
+  const {hour, turn} = flight(), at = Math.round(hour), style = el("fly").style;
+  update(el("fly-hour"), FLY[at - 1][0]);
+  update(el("fly-says"), FLY[at - 1][1]);
+  style.setProperty("--pull", calm.matches ? 0 : Math.min(1, Math.abs(hour - at) * 2).toFixed(3));
+  style.setProperty("--turn", turn.toFixed(3));
+  [...el("fly-list").children].forEach((item, index) => item.classList.toggle("lost", MADE[index][1] > at));
+}
+const dawnLight = () => el("dawn").getBoundingClientRect().top < innerHeight * .42;
+
+/* The menu: each chapter has its own light, and the sky shows it. */
+const CHAPTERS = [["desk", "Now", 6], ["fly", "Go back", 5], ["try", "Replay a day", 7], ["solve", "Be the agent", 4], ["guess", "Beat the AI", 3],
+  ["results", "Results", 7], ["how", "How it works", 2], ["dawn", "Tomorrow", 1]];
+function openMenu() {
+  if (el("menu").open) return;
+  stopTour();
+  document.body.classList.add("menu-shown");
+  el("menu").showModal();
+  const here = el("chapters").querySelector("[aria-current]") || el("chapters").firstChild;
+  here.focus();
+  pointAt(here);
+}
+function pointAt(item) {
+  const style = el("menu-lens").style, spot = item.offsetParent.getBoundingClientRect();
+  style.left = spot.left + item.offsetLeft - 20 + "px";
+  style.top = spot.top + item.offsetTop - 1 + "px";
+  style.width = item.offsetWidth * 1.3 + 30 + "px";
+  style.height = item.offsetHeight + 4 + "px";
+  stage.peek(Number(item.dataset.light));
+  document.body.dataset.sky = Number(item.dataset.light) > 6 ? "night" : "day";
+}
+function go(id, long = 0) {
+  if (screen !== "start") el("home").click();
+  const top = id === "desk" ? 0 : el(id).getBoundingClientRect().top + scrollY;
+  if (long) glide(top, long);
+  else scrollTo({top, behavior: calm.matches ? "instant" : "smooth"});
+}
+
+/* The tour drives the real page. Any scroll, touch or Escape hands control back. */
+const touring = {run: 0, on: false};
+function glide(top, long) {
+  const from = scrollY, run = touring.run, start = performance.now();
+  if (calm.matches) return scrollTo({top, behavior: "instant"});
+  const step = now => {
+    if (run !== touring.run) return;
+    const t = Math.min(1, Math.max(0, (now - start) / long));
+    scrollTo({top: from + (top - from) * (long > 5000 ? t : t * t * (3 - 2 * t)), behavior: "instant"});
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+const flyTo = share => el("fly").offsetTop + (el("fly").offsetHeight - innerHeight) * share;
+const TOUR = [
+  ["This is your computer right now. Settle-up crashed.", 4200, () => { go("desk", 900); setHour(6); }],
+  ["You could go back. Most copies are still broken, and each one costs you more of today.", 11500, () => glide(flyTo(.76), 11000)],
+  ["So open all six copies at once.", 4200, () => glide(flyTo(1), 3000)],
+  ["Send yesterday's reply through each one, then today's. Watch where the glass cracks.", 7000, () => { go("try", 1300); setTimeout(() => aimBench(true), 1500); }],
+  ["Neither change broke it alone. One small fix lets both replies through.", 6500, () => { if (!picked.fixed) el("try-fix").click(); }],
+  ["Reading the changes got 1 case in 20. Running the copies got all 20.", 7500, () => { go("results", 1400); sweep(); }],
+  ["Your day stays. Tomorrow it will work.", 5000, () => go("dawn", 1800)]];
+function sweep() {
+  const run = touring.run;
+  let at = 0;
+  const next = () => {
+    if (run !== touring.run || ++at > 20) return;
+    el("case-pick").value = at;
+    el("case-pick").dispatchEvent(new Event("input"));
+    setTimeout(next, 260);
+  };
+  setTimeout(next, 1700);
+}
+function startTour() {
+  el("menu").close();
+  if (!measured) return notice("The tour isn't ready yet. Try again in a moment.");
+  if (screen !== "start") el("home").click();
+  const run = ++touring.run;
+  touring.on = true;
+  el("tour").hidden = false;
+  Object.assign(picked, {day: "monday", reply: 1, fixed: false});
+  fillSwitches();
+  renderTry();
+  const play = at => {
+    if (run !== touring.run) return;
+    if (at === TOUR.length) return stopTour();
+    const [say, wait, act] = TOUR[at];
+    update(el("tour-says"), say);
+    el("tour-bar").style.setProperty("--done", (at + 1) / TOUR.length);
+    act();
+    setTimeout(play, wait, at + 1);
+  };
+  play(0);
+}
+function stopTour() {
+  if (!touring.on) return;
+  touring.on = false;
+  touring.run++;
+  el("tour").hidden = true;
+}
+
+/* Headings turn into place word by word, like sheets of glass. */
+for (const title of document.querySelectorAll(".act h2, .dawn h2")) {
+  title.replaceChildren(...title.textContent.split(" ").flatMap((word, index) => {
+    const part = node("span", word, "word");
+    part.style.setProperty("--i", index);
+    return index ? [document.createTextNode(" "), part] : [part];
+  }));
+}
+
 hooks.journey = (journey, finished) => {
   renderStages(journey, finished);
   renderPredict(journey, finished);
@@ -510,12 +760,18 @@ hooks.answer = (journey, verdict, repaired) => {
 el("hours-shown").replaceChildren(...many("span", HOURS));
 stage.onland = result => tone(result === "F" ? "crack" : "pass");
 stage.scene(el("day-slot"), {layout: "day", sky: "day", result: position => position > 2 ? "F" : "P", day: () => "monday"});
-stage.scene(el("setup-slot"), {layout: "day", sky: "night", result: () => "-", day: () => document.querySelector("[name=day]:checked")?.value || "monday"});
-stage.scene(el("try-slot"), {layout: "row", sky: "night", day: () => picked.day,
+stage.scene(el("setup-slot"), {layout: "day", sky: 7, result: () => "-", day: () => document.querySelector("[name=day]:checked")?.value || "monday"});
+stage.scene(el("try-slot"), {layout: "row", sky: 7, day: () => picked.day,
   result: position => picked.fixed && position === 6 ? "P" : measuredCase()?.lane[position - 1] || "-"});
-stage.scene(el("game-slot"), {layout: "row", sky: "night", day: () => measured?.cases.find(row => row.id === rounds[game.round])?.day || "monday",
+stage.scene(el("game-slot"), {layout: "row", sky: 7, day: () => measured?.cases.find(row => row.id === rounds[game.round])?.day || "monday",
   result: position => game.shown?.lane[position - 1] || "-"});
-stage.scene(el("case-slot"), {layout: "row", sky: "night", day: () => hooks.day || "monday", result: position => hooks.lane?.[position - 1] || "-"});
+stage.scene(el("solve-slot"), {layout: "row", sky: 7, day: () => solving.item?.day || "monday", result: position => {
+  const seen = solving.seen.filter(at => tests[at][2] === position).map(at => tested(solving.item, at));
+  return seen.length ? seen.includes("F") ? "F" : "P" : "-"; }});
+stage.scene(el("fly-slot"), {layout: "flight", sky: () => { const {hour, turn} = flight(); return turn > .12 ? 7 : hour; }, day: () => "monday",
+  result: position => position > 2 ? "F" : "P", flight});
+stage.scene(el("dawn-slot"), {layout: "stack", sky: () => dawnLight() ? 2 : 7, day: () => "monday", result: () => "P"});
+stage.scene(el("case-slot"), {layout: "row", sky: 7, day: () => hooks.day || "monday", result: position => hooks.lane?.[position - 1] || "-"});
 setHour(6);
 openingShot();
 el("day-slot").addEventListener("pointerdown", dragDay);
@@ -525,20 +781,82 @@ el("begin-again").onclick = beginSetup;
 el("begin-again").hidden = backup;
 function follow() {
   // The section nearest the middle of the window takes the glass, and the sky decides the text colour.
-  const near = [["day", "day-slot"], ["try", "try-slot"], ["game", "game-slot"], ["case", "case-slot"]].map(([name, id]) => {
+  const near = [["day", "day-slot"], ["fly", "fly-slot"], ["dawn", "dawn-slot"], ["solve", "solve-slot"], ["try", "try-slot"], ["game", "game-slot"], ["case", "case-slot"]].map(([name, id]) => {
     const box = el(id).getBoundingClientRect();
     return [box.width && box.bottom > 0 && box.top < innerHeight ? Math.abs(box.top + box.height / 2 - innerHeight / 2) : Infinity, name];
   }).sort((a, b) => a[0] - b[0])[0];
   if (near[0] < innerHeight) enterScene(near[1]);
-  const day = document.body.dataset.screen === "start" && el("desk").getBoundingClientRect().bottom > innerHeight * .45;
-  if (document.body.dataset.sky !== (day ? "day" : "night")) document.body.dataset.sky = day ? "day" : "night";
+  const start = screen === "start";
+  if (start) showFlight();
+  document.body.classList.toggle("away", scrollY > innerHeight * .6);
+  const fly = el("fly").getBoundingClientRect();
+  const day = start && (fly.top > innerHeight * .45 || fly.bottom > innerHeight * .6 && flight().turn <= .12 || dawnLight());
+  if (!el("menu").open && document.body.dataset.sky !== (day ? "day" : "night")) document.body.dataset.sky = day ? "day" : "night";
+  const here = start ? CHAPTERS.findLast(([id]) => !el(id).hidden && el(id).getBoundingClientRect().top < innerHeight * .5) : null;
+  update(el("where"), here ? here[1] : screen === "setup" ? "New case" : "Case");
+  for (const link of el("chapters").children) if (link.dataset.id === here?.[0]) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current");
+  const done = start ? scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight) * 6 : 6;
+  document.querySelectorAll(".sheets i").forEach((sheet, index) => sheet.classList.toggle("on", index <= done));
+  ambience();
 }
 addEventListener("scroll", follow, {passive: true});
 addEventListener("resize", follow);
+el("fly-list").replaceChildren(...many("li", MADE.map(row => row[0])));
+el("chapters").replaceChildren(...CHAPTERS.map(([id, name, light]) => {
+  const link = node("a", name);
+  link.href = "#" + id;
+  Object.assign(link.dataset, {id, light});
+  link.onclick = event => { event.preventDefault(); el("menu").close(); go(id); };
+  link.onpointerenter = link.onfocus = () => pointAt(link);
+  return link;
+}));
 new MutationObserver(follow).observe(document.body, {attributes: true, attributeFilter: ["data-screen"]});
 follow();
 el("clock").addEventListener("input", event => { setHour(Number(event.target.value)); tone("tick"); });
 el("keep-today").onclick = () => { setHour(6, true); tone("good"); };
+el("menu-open").onclick = openMenu;
+el("menu").onclose = () => { document.body.classList.remove("menu-shown"); stage.peek(null); follow(); };
+el("tour-stop").onclick = stopTour;
+for (const button of document.querySelectorAll("[data-tour]")) button.onclick = startTour;
+for (const button of document.querySelectorAll("[data-picture]")) button.onclick = () => savePicture(button.dataset.picture);
+el("menu").querySelector("[data-recorded]").addEventListener("click", () => el("menu").close());
+el("to-top").onclick = () => { setHour(6, true); go("desk"); };
+for (const name of ["wheel", "touchmove"]) addEventListener(name, stopTour, {passive: true});
+document.addEventListener("visibilitychange", ambience);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") return stopTour();
+  if (event.ctrlKey || event.metaKey || event.altKey || event.target.closest?.("input, textarea, dialog, pre")) return;
+  const key = event.key.toLowerCase();
+  if (key === "m") openMenu();
+  if (key === "s") el("sound").click();
+  if (key === "t") startTour();
+  if ((key === "arrowleft" || key === "arrowright") && resting.name === "day" && screen === "start") {
+    const now = Number(el("clock").value), next = Math.min(6, Math.max(1, now + (key === "arrowleft" ? -1 : 1)));
+    if (next !== now) { setHour(next); tone("tick"); }
+  }
+});
+// The closing stack turns by hand, and a loupe follows the mouse over a row of glass.
+el("dawn-slot").addEventListener("pointerdown", event => {
+  const slot = el("dawn-slot"), start = event.clientX, from = slot.turned ?? -.62;
+  slot.setPointerCapture(event.pointerId);
+  slot.onpointermove = next => { slot.turned = stage.turn(from + (next.clientX - start) / 260); };
+  slot.onpointerup = slot.onpointercancel = () => { slot.onpointermove = null; };
+});
+for (const slot of document.querySelectorAll(".row-slot, .case-slot")) {
+  slot.addEventListener("pointermove", event => { if (event.pointerType === "mouse") stage.loupe(true, event.clientX, event.clientY); });
+  slot.addEventListener("pointerleave", () => stage.loupe(false));
+}
+// Buttons lean towards the pointer.
+let leaning;
+addEventListener("pointermove", event => {
+  const item = event.pointerType === "mouse" && !calm.matches ? event.target.closest?.("main .primary, main .secondary, .island, .wordmark") : null;
+  if (leaning && leaning !== item) for (const name of ["--lean-x", "--lean-y"]) leaning.style.removeProperty(name);
+  leaning = item;
+  if (!item) return;
+  const box = item.getBoundingClientRect();
+  item.style.setProperty("--lean-x", ((event.clientX - box.left) / box.width - .5) * 9 + "px");
+  item.style.setProperty("--lean-y", ((event.clientY - box.top) / box.height - .5) * 7 + "px");
+}, {passive: true});
 el("save-report").onclick = saveReport;
 el("share-case").onclick = shareCase;
 el("try-live").onclick = runForReal;
@@ -546,14 +864,18 @@ el("try-live").hidden = backup;
 el("sound").onclick = () => {
   soundOn = !soundOn;
   el("sound").setAttribute("aria-pressed", String(soundOn));
-  update(el("sound"), soundOn ? "Sound on" : "Sound off");
+  update(el("sound-label"), soundOn ? "Sound on" : "Sound off");
   tone("good");
+  ambience();
 };
-switchButtons(el("try-day"), daySwitch.map(row => [row[1], row[2]]), index => daySwitch[index][0] === picked.day, index => { picked.day = daySwitch[index][0]; });
-switchButtons(el("try-reply"), replySwitch.map(row => [row[2]]), index => index === picked.reply, index => { picked.reply = index; });
+function fillSwitches() {
+  switchButtons(el("try-day"), daySwitch.map(row => [row[1], row[2]]), index => daySwitch[index][0] === picked.day, index => { picked.day = daySwitch[index][0]; });
+  switchButtons(el("try-reply"), replySwitch.map(row => [row[2]]), index => index === picked.reply, index => { picked.reply = index; });
+}
+fillSwitches();
 renderHistory();
-request("/api/measured").then(value => { measured = value; renderTry(); renderGame(); renderScore(); }).catch(() => {
-  for (const id of ["try", "guess", "results"]) el(id).hidden = true;
+request("/api/measured").then(value => { measured = value; renderTry(); newCase(); renderGame(); renderScore(); follow(); }).catch(() => {
+  for (const id of ["try", "solve", "guess", "results"]) el(id).hidden = true;
 });
 const linked = /^#case=([0-9a-f]{40})$/.exec(location.hash);
 if (linked && !backup) openCase(linked[1]);

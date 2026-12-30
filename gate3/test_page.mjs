@@ -273,7 +273,7 @@ test("the same page displays real saved case evidence and handles interrupted vi
       });
     }
 
-    await t.test("the desk, the measured answers and the game work before any case runs", async () => {
+    await t.test("the day, the measured answers and the game work before any case runs", async () => {
       await reset();
       const move = hour => tab.evaluate("el('clock').value = " + hour + "; el('clock').dispatchEvent(new Event('input'))");
       const works = () => tab.evaluate("el('desk').dataset.works");
@@ -303,6 +303,42 @@ test("the same page displays real saved case evidence and handles interrupted vi
       await click("try-live");
       assert.ok(await seen("setup"));
       assert.equal(await tab.evaluate("document.querySelector('[name=day]:checked').value + document.querySelector('[name=choice]:checked').value"), "tuesdaynumber");
+    });
+
+    await t.test("the suspects, the flight, the menu, the keys, the tour and the picture work", async () => {
+      await reset();
+      await until(() => tab.evaluate("!!solving.item"));
+      const count = await tab.evaluate("newCase(); solving.left.length + 1");
+      for (let i = 0; i < count; i++) {
+        const right = await tab.evaluate(`(() => {
+          for (const at of [0, 1, 2]) if (standing().length > 1) el("tests").children[at].click();
+          const left = [...document.querySelectorAll("#suspects button:enabled")];
+          left[0].click();
+          const truth = solving.item.verdict, named = left[0].textContent;
+          document.querySelector("#solve-says .primary").click();
+          return left.length === 1 && named === NAMES[truth];
+        })()`);
+        assert.equal(right, true);
+      }
+      assert.match(await read("solve-tally"), new RegExp("^" + count + " of " + count + " proven"));
+      await tab.evaluate("scrollTo({top: flyTo(0.3), behavior: 'instant'})");
+      await until(async () => await read("fly-hour") === "13:15");
+      assert.equal(await tab.evaluate("document.querySelectorAll('#fly-list .lost').length"), 3);
+      await tab.evaluate("scrollTo({top: 0, behavior: 'instant'}); follow()");
+      const key = name => tab.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown', {key: '" + name + "', bubbles: true}))");
+      await key("ArrowLeft");
+      assert.match(await read("clock-says"), /^15:40/);
+      await key("m");
+      assert.equal(await tab.evaluate("el('menu').open && el('chapters').children.length"), 8);
+      await tab.evaluate("el('chapters').children[5].click()");
+      assert.equal(await tab.evaluate("el('menu').open"), false);
+      await until(async () => await read("where") === "Results");
+      await key("t");
+      assert.ok(await seen("tour"));
+      await key("Escape");
+      assert.equal(await seen("tour"), false);
+      await tab.evaluate("HTMLAnchorElement.prototype.click = function () { window.saved = this.download; }; document.querySelector('[data-picture=try]').click()");
+      await until(async () => await tab.evaluate("window.saved") === "it-worked-yesterday.png");
     });
 
     await t.test("a guess, the rollback cost, the report and the slider follow the case", async () => {

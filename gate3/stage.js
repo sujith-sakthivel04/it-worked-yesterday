@@ -5,7 +5,7 @@
 const stage = (() => {
   const canvas = document.getElementById("stage");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  const quiet = {ready: false, scene() {}, hour() {}, lanes() {}, fix() {}, open() {}, focus() {}};
+  const quiet = {ready: false, scene() {}, hour() {}, lanes() {}, fix() {}, open() {}, focus() {}, turn() { return 0; }, peek() {}, loupe() {}, photo() { return false; }};
   let gl;
   try { gl = canvas.getContext("webgl2", {antialias: true, alpha: false, powerPreference: "high-performance"}); } catch { /* The page works without it. */ }
   if (!gl) { canvas.hidden = true; return quiet; }
@@ -69,6 +69,27 @@ const stage = (() => {
         else c=mix(c,mix(high,vec3(1.),.6),edge>2.5?.5:.30);
         c+=light*lit*(.10*(1.-plain)+.03+.7*smoothstep(.02,0.,e));
         color=vec4(mix(texture(behind,at).rgb,c,fade),1.); }`),
+    lens: make(`#version 300 es
+      in vec2 at; uniform vec4 box; uniform vec2 pixels; out vec2 spot;
+      void main(){ spot=at*(box.zw+2.); vec2 p=box.xy+spot; gl_Position=vec4(p/pixels*2.-1.,0.,1.); }`, common + `
+      in vec2 spot; out vec4 color; uniform sampler2D behind; uniform vec4 box; uniform vec2 pixels,point,press; uniform vec3 tone,light;
+      uniform float corner,solid,hover,age,unit,zoom;
+      void main(){
+        vec2 q=abs(spot)-box.zw+corner; float sd=length(max(q,0.))+min(max(q.x,q.y),0.)-corner;
+        float a=smoothstep(.7,-.7,sd); if(a<=0.) discard;
+        vec2 n=q.x>0.&&q.y>0.?normalize(q):(q.x>q.y?vec2(1.,0.):vec2(0.,1.)); n*=sign(spot);
+        float wide=min(15.*unit,min(box.z,box.w)*.8), t=clamp(1.+sd/wide,0.,1.);
+        vec2 frag=box.xy+spot, bend=n*t*t*(26.+hover*12.)*unit;
+        vec2 away=frag-press; float far=length(away), ring=far-age*620.*unit;
+        bend+=away/max(far,1.)*sin(ring/(9.*unit))*exp(-abs(ring)/(34.*unit))*exp(-age*3.2)*12.*unit;
+        vec2 base=frag-spot*zoom;
+        vec3 c=vec3(texture(behind,(base-bend*.86)/pixels).r,texture(behind,(base-bend)/pixels).g,texture(behind,(base-bend*1.16)/pixels).b);
+        c*=1.-.13*t*t*(1.-solid); c=mix(c,light,.05+.07*hover); c=mix(c,tone,solid*(1.-.30*t*t));
+        float near=exp(-dot(frag-point,frag-point)/(15000.*unit*unit));
+        float key=pow(max(dot(n,normalize(vec2(-.5,.86))),0.),2.)+.55*pow(max(dot(n,normalize(vec2(.6,-.8))),0.),3.);
+        float rim=smoothstep(2.6*unit,0.,-sd);
+        c+=light*(rim*(.22+.55*key+1.3*near)+t*t*.13*key+near*.07*(1.-solid)+exp(-abs(ring)/(22.*unit))*exp(-age*4.)*.35);
+        color=vec4(c*a,a); }`),
     beam: make(`#version 300 es
       in vec4 spot; out vec2 uv; void main(){ uv=spot.zw; gl_Position=vec4(spot.xy,0.,1.); }`, common + `
       in vec2 uv; out vec4 color; uniform vec3 tint; uniform float time,power,round,dash;
@@ -218,7 +239,7 @@ const stage = (() => {
     screen: texture(true), key: ""}));
   const beams = Array.from({length: 6}, () => [{result: null, at: 0, wait: 0}, {result: null, at: 0, wait: 0}]);
   const pointer = {x: 0, y: 0, sx: 0, sy: 0};
-  let scenes = [], hour = 6, shownHour = 6, mended = false, opened = 0, focused = 0;
+  let scenes = [], hour = 6, shownHour = 6, mended = false, opened = 0, focused = 0, spin = -.62, peeked = null, clear = 1, lensTime = 0, lenses = [];
   let sky = [...skies[5]], ratio = 1, width = 0, height = 0, density = 1, quality = 1, slow = 0, last = 0, clock = 0, asleep = true, heading, headingKey = "";
   let fontsReady = false, current = null;
 
@@ -259,32 +280,63 @@ const stage = (() => {
     return best;
   }
 
-  function targets(item) {
-    const goal = panes.map(() => ({x: 0, y: 0, z: -3, ry: 0, s: 1, fade: 0, burst: 0, lit: 0, show: 1}));
-    if (!item) return goal;
-    const at = placeOf(item.element);
-    if (item.layout === "day") {
-      const s = Math.min(at.w / 1.72, at.h / 1.3);
-      for (let i = 0; i < 6; i++) {
-        const back = shownHour - (i + 1), g = goal[i];
-        if (back >= -.001) Object.assign(g, {x: at.x - .03 * s + back * .27 * s, y: at.y - .13 * s + back * .235 * s, z: -back * .85, ry: -.34, fade: Math.min(1, 1.25 - back * .13)});
-        else Object.assign(g, {x: at.x + back * 1.5 * s, y: at.y + back * .25 * s, z: -back * 1.5, ry: -.34 + back * .5, fade: Math.max(0, 1 + back * 1.35)});
-        g.s = s;
-        g.show = Math.min(1, Math.max(.16, 1.1 - back * .8));
-        g.burst = item.result(i + 1) === "F" && !(mended && i === 5) && Math.abs(back) < .5 ? .26 : 0;
-      }
-      if (mended) Object.assign(goal[6], {x: at.x - .26 * s, y: at.y - .23 * s, z: .24, ry: -.34, s: s * .62, fade: 1, lit: .8});
-    } else {
-      const step = at.w / 6, s = Math.min(step * (width < 700 ? 1.62 : 1.22), at.h * .84);
-      for (let i = 0; i < 6; i++) {
-        const g = goal[i], up = opened === i + 1 || focused === i + 1;
-        Object.assign(g, {x: at.x + (i - 2.5) * step, y: at.y + (up ? s * .07 : 0), ry: (up ? .42 : .9) - Math.atan2(at.x + (i - 2.5) * step, distance), s: s * (up ? 1.08 : 1), z: up ? .25 : 0, fade: 1, lit: opened === i + 1 ? .8 : 0});
-        const hitBy = beams[i].some(beam => beam.result === "F" && beam.at > .5);
-        g.burst = hitBy ? .2 : 0;
-      }
-      if (mended) Object.assign(goal[6], {x: at.x + 2.5 * step - step * .47, y: at.y - .1 * s, z: .02, ry: .5, s: s * .52, fade: 1, lit: 1});
+  const smooth = (a, b, t) => { const x = Math.min(1, Math.max(0, (t - a) / (b - a))); return x * x * (3 - 2 * x); };
+  const blank = () => panes.map(() => ({x: 0, y: 0, z: -3, ry: 0, s: 1, fade: 0, burst: 0, lit: 0, show: 1}));
+
+  // The day seen from its newest copy, with the older ones behind it.
+  function dayLayout(at, item, time) {
+    const goal = blank(), s = Math.min(at.w / 1.72, at.h / 1.3);
+    for (let i = 0; i < 6; i++) {
+      const back = time - (i + 1), g = goal[i];
+      if (back >= -.001) Object.assign(g, {x: at.x - .03 * s + back * .27 * s, y: at.y - .13 * s + back * .235 * s, z: -back * .85, ry: -.34, fade: Math.min(1, 1.25 - back * .13)});
+      else Object.assign(g, {x: at.x + back * 1.5 * s, y: at.y + back * .25 * s, z: -back * 1.5, ry: -.34 + back * .5, fade: Math.max(0, 1 + back * 1.35)});
+      g.s = s;
+      g.show = Math.min(1, Math.max(.16, 1.1 - back * .8));
+      g.burst = item.result(i + 1) === "F" && !(mended && i === 5) && Math.abs(back) < .5 ? .26 : 0;
+    }
+    if (mended) Object.assign(goal[6], {x: at.x - .26 * s, y: at.y - .23 * s, z: .24, ry: -.34, s: s * .62, fade: 1, lit: .8});
+    return goal;
+  }
+
+  // All six copies side by side, in line with the columns below them.
+  function rowLayout(at) {
+    const goal = blank(), step = at.w / 6, s = Math.min(step * (width < 700 ? 1.62 : 1.22), at.h * .84);
+    for (let i = 0; i < 6; i++) {
+      const up = opened === i + 1 || focused === i + 1, x = at.x + (i - 2.5) * step;
+      Object.assign(goal[i], {x, y: at.y + (up ? s * .07 : 0), ry: (up ? .42 : .9) - Math.atan2(x, distance), s: s * (up ? 1.08 : 1), z: up ? .25 : 0, fade: 1, lit: opened === i + 1 ? .8 : 0});
+      goal[i].burst = beams[i].some(beam => beam.result === "F" && beam.at > .5) ? .2 : 0;
+    }
+    if (mended) Object.assign(goal[6], {x: at.x + 2.5 * step - step * .47, y: at.y - .1 * s, z: .02, ry: .5, s: s * .52, fade: 1, lit: 1});
+    return goal;
+  }
+
+  // The closed stack at the end of the page. It can be turned by hand.
+  function stackLayout(at) {
+    const goal = blank(), s = Math.min(at.w / 1.5, at.h / 1.05), angle = spin + Math.sin(clock * .35) * (still.matches ? 0 : .22);
+    for (let i = 0; i < 6; i++) {
+      const off = (i - 2.5) * .26 * s;
+      Object.assign(goal[i], {x: at.x + Math.sin(angle) * off, y: at.y + (2.5 - i) * .012 * s, z: Math.cos(angle) * off, ry: angle, s, fade: 1, show: i === 5 ? 1 : .12});
     }
     return goal;
+  }
+
+  function targets(item) {
+    if (!item) return blank();
+    if (peeked !== null) return stackLayout(ratio > 1 ? {x: tall * ratio * .22, y: tall * .1, w: tall * ratio * .42, h: tall * .56} : {x: 0, y: -tall * .2, w: tall * ratio * .72, h: tall * .22});
+    const at = placeOf(item.element);
+    if (item.layout === "day") return dayLayout(at, item, shownHour);
+    if (item.layout === "stack") return stackLayout(at);
+    if (item.layout === "row") return rowLayout(at);
+    // The flight follows the scroll position: back through the day, then round to the side.
+    const {hour: time, turn} = item.flight(), from = dayLayout(at, item, time), unit = tall / height;
+    if (!turn) return from;
+    const to = rowLayout({x: 0, y: .04 * tall, w: width * unit * .93, h: .42 * tall});
+    return from.map((goal, index) => {
+      const t = smooth(0, 1, Math.min(1, Math.max(0, turn * 1.5 - (5 - index) * .1))), out = {};
+      for (const key in goal) out[key] = lerp(goal[key], to[index][key], t);
+      out.z += Math.sin(t * Math.PI) * -.5;
+      return out;
+    });
   }
 
   function resize() {
@@ -387,9 +439,11 @@ const stage = (() => {
     const next = pickScene();
     const jumped = next && next !== current;
     current = next || current;
-    const night = !next || next.sky === "night";
-    const low = Math.floor(shownHour), mix = shownHour - low;
-    const aim = night ? skies[6] : skies[low - 1].map((value, index) => lerp(value, skies[Math.min(low, 5)][index], mix));
+    const light = peeked ?? (next ? next.sky === "day" ? shownHour : typeof next.sky === "function" ? next.sky() : next.sky : 7);
+    const low = Math.min(6, Math.floor(light)), mix = light - low;
+    const aim = skies[low - 1].map((value, index) => lerp(value, skies[low][index], mix));
+    stage.light = light;
+    clear = lerp(clear, peeked === null ? 1 : 0, soft(9));
     sky = sky.map((value, index) => lerp(value, aim[index], soft(3.2)));
 
     if (next?.layout === "row") for (const pair of beams) for (const beam of pair) {
@@ -401,7 +455,7 @@ const stage = (() => {
     }
     targets(next).forEach((goal, index) => {
       const pane = panes[index], quick = soft(jumped && pane.fade < .05 ? 99 : 11);
-      for (const key of ["x", "y", "z", "s"]) pane[key] = lerp(pane[key], goal[key], next && pane.scroll !== scrollY && key === "y" ? 1 : quick);
+      for (const key of ["x", "y", "z", "s"]) pane[key] = lerp(pane[key], goal[key], next?.layout !== "flight" && pane.scroll !== scrollY && key === "y" ? 1 : quick);
       pane.scroll = scrollY;
       pane.ry = lerp(pane.ry, goal.ry, soft(8));
       pane.fade = lerp(pane.fade, goal.fade, soft(next ? 7 : 5));
@@ -409,12 +463,13 @@ const stage = (() => {
       pane.lit = lerp(pane.lit, goal.lit, soft(8));
       // Glass breaks fast and heals slowly.
       pane.burst = lerp(pane.burst, goal.burst, soft(goal.burst > pane.burst ? 13 : 3.4));
-      if (goal.burst > 0 && !pane.cracked) { pane.cracked = true; if (next?.layout === "day") stage.onland?.("F"); }
+      if (goal.burst > .1 && !pane.cracked) { pane.cracked = true; if (next && next.layout !== "row") stage.onland?.("F"); }
       if (!goal.burst) pane.cracked = false;
       const position = Math.min(6, index + 1), result = next?.result?.(position) || "P", key = [next?.day?.() || "monday", index === 5 && mended ? "P" : result, fontsReady].join();
       if (index < 6 && next && pane.key !== key) { pane.key = key; const [d, r] = key.split(","); paint(pane.screen, screenFor(position, d, r)); }
     });
     draw(next);
+    drawLenses(gap);
     requestAnimationFrame(frame);
   }
 
@@ -430,11 +485,12 @@ const stage = (() => {
     gl.uniform1fv(use.at.sky, sky);
     gl.uniform1f(use.at.ratio, ratio);
     gl.uniform1f(use.at.time, still.matches ? 1 : clock);
-    gl.uniform1f(use.at.ink, ink);
+    gl.uniform1f(use.at.ink, ink * clear);
     gl.bindVertexArray(screenQuad.vao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    const row = item?.layout === "row", step = row ? placeOf(item.element).w / 6 : 1;
-    const order = [...panes].filter(pane => pane.fade > .01).sort((a, b) => row ? a.x - b.x : a.z - b.z);
+    const row = item?.layout === "row" && peeked === null, step = row ? item.step || placeOf(item.element).w / 6 : 1;
+    const across = panes[3].ry > .3 && item?.layout !== "stack" && peeked === null;
+    const order = [...panes].filter(pane => pane.fade > .01).sort((a, b) => across ? a.x - b.x : a.z - b.z);
     for (const pane of order) {
       const {index} = pane, sheetFor = index === 6 ? pane : panes[index];
       if (row && index < 6) drawBeam(view, index, false, step, pane.fade);
@@ -447,7 +503,7 @@ const stage = (() => {
       gl.uniformMatrix4fv(use.at.model, false, new Float32Array([c * k, 0, -s * k, 0, 0, k, 0, 0, s * k, 0, c * k, 0, pane.x, pane.y + (still.matches ? 0 : Math.sin(clock * .7 + index) * .008), pane.z, 1]));
       gl.uniform1f(use.at.burst, pane.burst);
       gl.uniform2f(use.at.hit, hit[0], hit[1]);
-      gl.uniform2f(use.at.size, index === 6 ? (row ? .62 : 1.18) : 1.248, index === 6 ? (row ? 1.1 : .82) : .78);
+      gl.uniform2f(use.at.size, index === 6 ? (across ? .62 : 1.18) : 1.248, index === 6 ? (across ? 1.1 : .82) : .78);
       gl.uniform2f(use.at.pixels, canvas.width, canvas.height);
       gl.uniform3fv(use.at.eye, eye);
       gl.uniform3f(use.at.light, sky[11], sky[12], sky[13]);
@@ -469,6 +525,64 @@ const stage = (() => {
       if (row && index < 6) drawBeam(view, index, true, step, pane.fade);
     }
   }
+
+  /* Controls are lenses in the same glass. Each one bends whatever the scene draws behind it. */
+  const lensState = new WeakMap(), lensKinds = "[data-lens], main .primary, main .secondary, main .answer, main .choice, main .day-option, main .reply-option";
+  function drawLenses(gap) {
+    if ((lensTime -= gap) < 0) {
+      lensTime = .25;
+      lenses = [...document.querySelectorAll(lensKinds)].filter(item => item.checkVisibility ? item.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) : item.offsetParent);
+    }
+    const use = programs.lens, soft = still.matches ? 1 : 1 - Math.exp(-gap * 13), day = document.body.dataset.sky === "day";
+    let begun = false;
+    const put = (box, corner, state, tone) => {
+      if (!begun) {
+        begun = true;
+        gl.bindTexture(gl.TEXTURE_2D, behind);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, canvas.width, canvas.height);
+        gl.useProgram(use.program);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.bindVertexArray(screenQuad.vao);
+        gl.uniform2f(use.at.pixels, canvas.width, canvas.height);
+        gl.uniform2f(use.at.point, (pointer.x + 1) / 2 * canvas.width, (pointer.y + 1) / 2 * canvas.height);
+        gl.uniform3f(use.at.light, lerp(sky[11], 1, .55), lerp(sky[12], 1, .55), lerp(sky[13], 1, .55));
+        gl.uniform1f(use.at.unit, density);
+        gl.uniform1i(use.at.behind, 0);
+      }
+      gl.uniform4f(use.at.box, (box.left + box.width / 2) * density, canvas.height - (box.top + box.height / 2) * density, box.width / 2 * density, box.height / 2 * density);
+      gl.uniform1f(use.at.corner, Math.min(corner, box.height / 2, box.width / 2) * density);
+      gl.uniform1f(use.at.solid, state.solid * .9);
+      gl.uniform1f(use.at.hover, state.hover);
+      gl.uniform1f(use.at.zoom, state.zoom || 0);
+      gl.uniform1f(use.at.age, state.pressed === undefined ? 9 : clock - state.pressed);
+      gl.uniform2f(use.at.press, (state.px || 0) * density, canvas.height - (state.py || 0) * density);
+      gl.uniform3fv(use.at.tone, tone);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    };
+    for (const item of lenses) {
+      const box = item.getBoundingClientRect();
+      if (!box.width || box.bottom < 0 || box.top > height || box.right < 0 || box.left > width) continue;
+      let state = lensState.get(item);
+      if (!state) lensState.set(item, state = {solid: 0, hover: 0});
+      const full = item.matches('.primary, .right, [aria-pressed="true"]:not(.sound), :has(> input:checked)');
+      state.solid = lerp(state.solid, full ? 1 : 0, soft);
+      state.hover = lerp(state.hover, item.matches(":hover, :focus-visible") && !item.disabled ? 1 : 0, soft);
+      put(box, Number(item.dataset.lens) || 12, state, day ? [.086, .035, .02] : [1, .973, .945]);
+    }
+    if (loupe.on || loupe.size > .5) {
+      loupe.size = lerp(loupe.size, loupe.on ? 58 : 0, soft);
+      loupe.x = lerp(loupe.x, loupe.tx, still.matches ? 1 : 1 - Math.exp(-gap * 16)); loupe.y = lerp(loupe.y, loupe.ty, still.matches ? 1 : 1 - Math.exp(-gap * 16));
+      put({left: loupe.x - loupe.size, top: loupe.y - loupe.size, width: loupe.size * 2, height: loupe.size * 2}, 999, {solid: 0, hover: .4, zoom: .3}, [1, 1, 1]);
+    }
+    gl.disable(gl.BLEND);
+  }
+  const loupe = {on: false, size: 0, x: 0, y: 0, tx: 0, ty: 0};
+  addEventListener("pointerdown", event => {
+    const item = event.target.closest?.(lensKinds);
+    const state = item && lensState.get(item);
+    if (state) Object.assign(state, {pressed: clock, px: event.clientX, py: event.clientY});
+  }, {passive: true});
 
   function wake() {
     const sleep = document.hidden;
@@ -500,6 +614,21 @@ const stage = (() => {
     },
     fix(value) { mended = value; },
     open(position) { opened = position || 0; },
-    focus(position) { focused = position || 0; }
+    focus(position) { focused = position || 0; },
+    turn(value) { spin = Math.max(-1.05, Math.min(1.05, value)); return spin; },
+    peek(value) { peeked = value; },
+    loupe(on, x, y) { if (on && loupe.size < 1) { loupe.x = x; loupe.y = y; } loupe.on = on; if (on) { loupe.tx = x; loupe.ty = y; } },
+    /* A picture of the glass as it stands, ready for words. */
+    photo(target) {
+      const out = target.canvas, cut = Math.min(canvas.width / out.width, canvas.height / out.height), high = tall * cut * out.height / canvas.height;
+      const wide = high * out.width / out.height * .92, kept = panes.map(pane => ({...pane})), title = heading;
+      rowLayout({x: 0, y: high * .16, w: wide, h: high * .56}).forEach((goal, index) => Object.assign(panes[index], goal));
+      heading = null;
+      draw({layout: "row", step: wide / 6});
+      heading = title;
+      target.drawImage(canvas, (canvas.width - cut * out.width) / 2, (canvas.height - cut * out.height) / 2, cut * out.width, cut * out.height, 0, 0, out.width, out.height);
+      kept.forEach((pane, index) => Object.assign(panes[index], pane));
+      return true;
+    }
   };
 })();
