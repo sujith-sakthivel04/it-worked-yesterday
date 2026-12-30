@@ -413,7 +413,7 @@ test("the same page displays real saved case evidence and handles interrupted vi
       await until(async () => await tab.evaluate("window.saved") === "it-worked-yesterday.png");
       await click("save-results");
       assert.equal(await tab.evaluate("window.saved"), "it-worked-yesterday-results.csv");
-      await tab.evaluate("newCase(7)");
+      await tab.evaluate("nextSuspects(7)");
       assert.equal(await tab.evaluate("solving.item.id"), await tab.evaluate("measured.cases[6].id"));
     });
 

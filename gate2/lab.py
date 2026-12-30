@@ -3,9 +3,9 @@
 import base64
 from contextlib import contextmanager
 import json
-from time import monotonic, sleep
+from time import monotonic
 
-from gate1.sprites import ApiError, DENY_NETWORK, GateError, MAX_CPUS, MAX_DISK_GB, MAX_RAM_GB
+from gate1.sprites import ApiError, GateError, MAX_CPUS, MAX_DISK_GB, MAX_RAM_GB
 from gate2.diagnostics import error_record
 from gate2.fixtures import encode
 

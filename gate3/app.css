@@ -110,7 +110,8 @@ body[data-sky="day"] .menu-open { background: var(--ink); color: var(--white); }
 html:not(.glass) .bar::before { background: #1B0A0A; }
 html:not(.glass) .bar { color: var(--white); }
 html:not(.glass) .menu-open { background: var(--white); color: var(--ink); }
-@media (max-width: 82rem) { .rail { display: none; } .where { display: block; } }
+@media (max-width: 88rem) { .rail { display: none; } .where { display: block; } }
+@media (max-width: 54rem) { .where { display: none; } }
 main { flex: 1; transition: opacity .3s; }
 .menu-shown main, .menu-shown .site-header { opacity: 0; }
 
@@ -164,12 +165,12 @@ kbd { font: 700 .85em var(--mono); }
 @keyframes shatter { 0%, 46% { clip-path: polygon(0 0, 100% 0, 100% 50%, 100% 100%, 0 100%, 0 50%); translate: 0; rotate: 0deg; } 54%, 86% { clip-path: polygon(0 0, 72% 0, 38% 46%, 100% 78%, 64% 100%, 0 84%); translate: 0 3px; rotate: 13deg; } 100% { clip-path: polygon(0 0, 100% 0, 100% 50%, 100% 100%, 0 100%, 0 50%); translate: 0; rotate: 0deg; } }
 
 /* Closing and stopping cut the glass in two. */
-.cut { position: relative; color: transparent !important; box-shadow: none !important; min-width: 6rem; }
+.cut { flex-shrink: 0; position: relative; color: transparent !important; box-shadow: none !important; min-width: 6rem; }
 .cut::before, .cut::after { content: attr(data-word); position: absolute; inset: 0; display: grid; place-items: center; border: 2px solid; border-radius: 12px; color: var(--white); transition: translate .35s cubic-bezier(.2, 1.7, .4, 1), rotate .35s cubic-bezier(.2, 1.7, .4, 1); }
 .cut::before { clip-path: polygon(0 0, 100% 0, 100% 26%, 0 74%); }
 .cut::after { clip-path: polygon(0 74%, 100% 26%, 100% 100%, 0 100%); }
-.cut:is(:hover, :focus-visible)::before { translate: -3px -2px; rotate: -1.5deg; }
-.cut:is(:hover, :focus-visible)::after { translate: 3px 2px; rotate: 1.5deg; }
+.cut:is(:hover, :focus-visible)::before { translate: -1.5px -1px; rotate: -.8deg; }
+.cut:is(:hover, :focus-visible)::after { translate: 1.5px 1px; rotate: .8deg; }
 .cut:active::before { translate: -9px -9px; rotate: -6deg; }
 .cut:active::after { translate: 9px 9px; rotate: 6deg; }
 
@@ -341,7 +342,7 @@ html:not(.glass) .dawn { background: #FFF1CF; }
 .chapter-marks button:is(:hover, :focus-visible), .chapter-marks .now button { opacity: 1; font-variation-settings: "wdth" 88; }
 
 /* Acts */
-.act { padding: clamp(7.2rem, 15vh, 9rem) var(--gutter) clamp(3rem, 8vh, 6rem); min-height: 100vh; display: flow-root; scroll-margin-top: 0; }
+.act { overflow-x: clip; padding: clamp(7.2rem, 15vh, 9rem) var(--gutter) clamp(3rem, 8vh, 6rem); min-height: 100vh; display: flow-root; scroll-margin-top: 0; }
 .act-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .8rem 4rem; align-items: end; }
 .act-head h2 { grid-column: 1 / -1; }
 .row-slot { height: clamp(11rem, 31vh, 25rem); margin-block: 1.2rem 0; }
@@ -493,7 +494,7 @@ textarea { display: block; margin-block: .35rem 1rem; }
 input[aria-invalid="true"] { border-color: var(--ember) !important; }
 .error { color: #FFB79B; font-weight: 700; }
 .error:empty { display: none; }
-.aside-note, .film-hint { opacity: .85; }
+.aside-note { opacity: .85; }
 .lock-line { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
 
 /* The investigation */
@@ -524,7 +525,6 @@ html:not(.glass) .recorded-controls [aria-pressed="true"] { background: var(--wh
 .predict .answers { grid-column: 2; grid-row: 1 / 3; }
 .predict .answer { min-height: 2.75rem; padding: .3rem .85rem; }
 #film-area > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.film-hint { display: none; margin: 1rem 0 0; }
 .film-scroll { --first: 9rem; overflow-x: auto; margin-inline: calc(var(--gutter) * -1); padding-inline: var(--gutter); }
 .case-slot { height: clamp(12rem, 34vh, 22rem); margin-left: var(--first); min-width: calc(58rem - var(--first)); }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
@@ -598,14 +598,21 @@ dd { margin: 0; overflow-wrap: anywhere; }
 dialog:not(.menu) { --text: var(--white); --bad: #FFB79B; --glow: var(--dusk); --line: #FFF8F13D; --tray: #0000004D; margin: 0 0 0 auto; height: 100%; max-height: 100%; width: min(100%, 44rem); max-width: 100%; border: 0; background: #1B0A0AE0; backdrop-filter: blur(26px) saturate(1.5); color: var(--white); padding: 1.6rem 2rem; }
 dialog:not(.menu)::backdrop { background: #150809B3; }
 dialog header { display: flex; align-items: center; gap: .75rem; justify-content: space-between; margin-bottom: 1rem; }
-dialog h2 { font-size: 2.6rem; }
+dialog header form { flex-shrink: 0; }
+dialog h2 { font-size: clamp(2rem, 9vw, 2.6rem); }
 dialog pre { max-height: 17rem; }
 dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
 #recording-options { display: grid; gap: .65rem; justify-items: start; }
 
-@media (max-width: 74rem) { .setup-slot { display: none; } }
+@media (max-width: 74rem) {
+  .setup-slot { display: none; }
+  /* All six copies fit, so nothing has to be scrolled sideways. */
+  .film-scroll { --first: 6.4rem; }
+  .film { min-width: 38rem; }
+  .case-slot { min-width: calc(38rem - var(--first)); }
+  .menu-side { grid-template-columns: 14rem 12.5rem; gap: 1rem 2rem; }
+}
 @media (max-width: 62rem) {
-  .film-hint { display: block; }
   .best-view, .put-view, .machine, .act-head, .bench, .solve, .checked, .game, .workbench, .predict { grid-template-columns: minmax(0, 1fr); }
   .predict .answers { grid-column: 1; grid-row: auto; margin-top: .8rem; }
   .game .clues { order: -1; }
@@ -614,7 +621,6 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
 @media (max-width: 48rem), (max-aspect-ratio: 1/1) {
   .hero { max-height: 60rem; min-height: 42rem; }
   /* The strip becomes a list on a narrow screen: one line for each copy, so nothing hides off the side. */
-  .film-hint { display: none; }
   .film-scroll { overflow: visible; }
   .case-slot { min-width: 0; margin-left: 0; height: clamp(8rem, 38vw, 15rem); }
   .film, .film :is(thead, tbody, tr) { display: contents; }
@@ -637,6 +643,9 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
   .intro { width: auto; right: var(--gutter); bottom: 12.6rem; }
   .clock { grid-template-columns: minmax(0, 1fr); }
   .clock .secondary { justify-self: start; }
+  .menu[open] { grid-template-columns: minmax(0, 1fr); }
+  .menu-side { align-self: start; }
+  .chapters a { font-size: min(7svh, 12vw); }
 }
 @media (max-width: 40rem) {
   :root { font-size: 16px; }
@@ -665,7 +674,9 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
   .reel .ticks { height: 1.6rem; }
   .reel .deck { height: 2.4rem; }
   .reel .deck i { height: 2rem; width: 1.5rem; }
-  .chapters a { font-size: min(6.6svh, 12vw); }
+  .chapters a { font-size: min(6.6svh, 12vw); padding-block: .12em; line-height: .9; }
+  dialog:not(.menu) { padding: 1.2rem 1.1rem; }
+  #recording-options { justify-items: stretch; }
   .papers { grid-template-columns: minmax(0, 1fr); }
   .swap { margin: 0 auto; rotate: 90deg; }
   .keys { display: none; }
@@ -693,6 +704,48 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
   #back-live { position: absolute; top: 0; right: var(--gutter); }
   .seek { flex: 1 0 100%; order: 1; margin-top: .3rem; }
   .grid th:first-child { width: 31%; font-size: .95rem; }
+}
+@media (max-width: 21.5rem) {
+  .bar { padding: .3rem .35rem .3rem .8rem; gap: .2rem; }
+  .sound { padding: 0 .4rem; }
+  .sound svg { width: 2.5rem; }
+  .bar .menu-open { padding: 0 .8rem; }
+  .brand .mode { font-size: .7rem; }
+  .dawn-slot { height: 17%; }
+  .cut { min-width: 5rem; padding-inline: .5rem; }
+}
+/* A phone on its side: the title, one line of words and the clock share a very low screen. */
+@media (max-height: 30rem) and (min-aspect-ratio: 1/1) {
+  :root { font-size: 15px; scroll-padding-top: 5rem; }
+  .site-header { padding-top: .3rem; }
+  .bar { min-height: 3.6rem; padding-block: .2rem; }
+  .bar .menu-open { min-height: 3rem; }
+  .act { padding-top: 5.4rem; }
+  body:not([data-screen="start"]) main { padding-top: 5.2rem; }
+  .hero { min-height: 21rem; max-height: none; }
+  .hero h1 { top: 4.5rem; font-size: min(19vw, 23svh); }
+  .day-slot { top: 15%; height: 45%; }
+  .hero [data-tour], .grab { display: none; }
+  .intro { bottom: 5.4rem; flex-wrap: nowrap; align-items: center; justify-content: start; }
+  .intro .deck { display: none; }
+  .tagline { font-size: 1.05rem; max-width: 14rem; }
+  .hero :is(.primary, .secondary) { padding-inline: 1rem; font-size: min(1rem, 2vw); }
+  .clock { padding-bottom: .5rem; grid-template-columns: minmax(0, 1fr); }
+  .clock-says { display: none; }
+  .clock .secondary { position: absolute; right: var(--gutter); bottom: 5.4rem; }
+  .fly-words { top: 4.9rem; }
+  .fly-hour { font-size: min(17vw, 27svh); }
+  .fly-says { font-size: 1.2rem; margin-top: .6rem; }
+  .fly-list { bottom: 1rem; }
+  .dawn-view { min-height: 20rem; padding-bottom: 1rem; }
+  .dawn h2 { font-size: min(13vw, 20svh); }
+  .menu[open] { padding-block: .6rem; gap: 1rem; }
+  .chapters { grid-template-columns: repeat(2, auto); column-gap: 2.4vw; }
+  .chapters a { font-size: min(9svh, 4.4vw); padding-block: .55rem; }
+  .menu[open] { grid-template-columns: auto auto; justify-content: space-between; }
+  .menu-side { grid-template-columns: repeat(2, minmax(0, min(9rem, 15vw))); gap: 1.2rem; align-self: end; }
+  .menu-side button { font-size: 1rem; line-height: 1.2; align-content: end; }
+  .keys, .reel small { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }

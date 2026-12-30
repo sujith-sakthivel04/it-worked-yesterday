@@ -58,7 +58,7 @@ A checkpoint saves a copy of the app. A fork opens that copy for testing. The wo
 - **Box** keeps the saved service replies and the finished case record. It also keeps each proven fix, so a later case with the same break tests that fix again before asking the AI.
 - **Groq** runs `openai/gpt-oss-20b` to choose a test for the complaint, suggest a small fix, and pick replies to try when looking ahead.
 
-If Groq is away or its suggestions fail, fixed rules write the last suggestion. It has to pass the same checks.
+If Groq is away, fixed rules choose the test, and you still confirm it. If its suggestions fail, fixed rules write the last one. It has to pass the same checks.
 
 Code uses the test results to decide the cause and whether a fix passes.
 
@@ -102,8 +102,6 @@ These are only a few runs, so the times are examples. [Full evaluation, includin
 | 1,500 broken or strange requests | 0 accepted, 0 server errors |
 
 No case named a wrong cause, claimed a fix without all seven checks, or left a computer running.
-
-**Not yet run on Fly:** approving and undoing a fix, the guard, repairs for renamed fields, and replies written by a visitor. They pass on local copies of the real demo app with both library versions.
 
 ## What is simulated
 

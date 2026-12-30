@@ -270,7 +270,7 @@ async function copyText(text, done) {
   try { await navigator.clipboard.writeText(text); notice(done); } catch { notice("Copy this: " + text); }
 }
 
-function newCase(number) {
+function nextSuspects(number) {
   const asked = measured.cases[number - 1];
   if (!solving.left.length) {
     solving.left = measured.cases.filter(item => item.day && signatures[item.verdict]?.every((mark, at) => !mark || mark === tested(item, at)));
@@ -321,7 +321,7 @@ function renderSolve(said) {
   if (solving.over) {
     const next = node("button", "Next case", "primary");
     next.type = "button";
-    next.onclick = () => { stage.focus(0); newCase(); el("tests").firstChild.focus({preventScroll: true}); };
+    next.onclick = () => { stage.focus(0); nextSuspects(); el("tests").firstChild.focus({preventScroll: true}); };
     const dare = node("button", "Challenge someone", "secondary");
     dare.type = "button";
     dare.onclick = () => copyText(location.origin + location.pathname + "#solve=" + (measured.cases.indexOf(solving.item) + 1), "Link copied. It opens this same case.");
@@ -398,7 +398,7 @@ function renderScore() {
   if (tough) update(el("tough-record"), "Then we broke it on purpose. We cut off Fly, Box or Groq at " + tough.outages + " different moments, and it still answered in " + tough.outages_answered +
     ". We killed the server at " + tough.kills + ", and it finished " + tough.kills_answered + " of them after a restart. The rest said they weren't sure or had stopped. Wrong answers: " + tough.wrong + ". Computers left running: " + tough.wrong + ".");
   update(el("live-record"), "On real Fly computers so far: " + live.cases + " cases, " + live.right_cause + " with the right cause and " +
-    live.fixed + " with a proven fix. One AI fix failed its checks, and one case stopped when a saved reply couldn't be read.");
+    live.fixed + " with a proven fix. One found the cause but no fix that passed, and one stopped when a saved reply couldn't be read.");
 }
 
 /* During and after a case */
@@ -1226,7 +1226,7 @@ function fillSwitches() {
 fillSwitches();
 renderHistory();
 request("/api/measured").then(value => { measured = value; const dared = /^#solve=(\d{1,2})$/.exec(location.hash);
-  renderTry(); newCase(dared?.[1]); renderGame(); renderScore(); follow();
+  renderTry(); nextSuspects(dared?.[1]); renderGame(); renderScore(); follow();
   // A link to a chapter only lands in the right place once the page has its full height.
   const chapter = CHAPTERS.find(([id]) => "#" + id === (dared ? "#solve" : location.hash));
   if (chapter && screen === "start") {
@@ -1241,6 +1241,8 @@ request("/api/measured").then(value => { measured = value; const dared = /^#solv
 request("/api/recorded").then(value => { fillBest(value.cases || [value.case]); follow(); }).catch(() => { el("best").hidden = true; });
 const linked = /^#case=([0-9a-f]{40})$/.exec(location.hash);
 if (linked && !backup) openCase(linked[1]);
+// A link pasted into a page that is already open only changes the address.
+addEventListener("hashchange", () => { if (/^#(case|solve)=/.test(location.hash)) location.reload(); });
 
 /* Open the page with #speed at the end of the address to see how fast it draws. */
 if (location.hash === "#speed") {

@@ -6,6 +6,7 @@ import json
 from fastapi.testclient import TestClient
 import pytest
 
+from gate1.connectors import ConnectorError
 from gate2.fixtures import digest, encode, reply
 from gate3.local import LocalBox, LocalModel
 from gate3.queue import Queue, QueueError
@@ -113,6 +114,20 @@ def test_browser_api_hides_choice_until_terminal_and_publishes_real_event_shapes
     lanes = [(row["position"], row["lane"]) for row in events if row["type"] == "measurement"]
     assert len(lanes) == len(set(lanes)) and (2, "own") in lanes
     assert client.get("/api/recorded").status_code == 404 and TOKEN not in capsys.readouterr().out
+
+
+def test_fixed_rules_choose_the_test_when_the_ai_is_away(tmp_path, monkeypatch):
+    def away(*_):
+        raise ConnectorError("connector_http_503")
+
+    monkeypatch.setattr(LocalModel, "choose", away)
+    client = site(Queue(tmp_path / "queue.sqlite"))
+    value = client.post("/api/cases", json=INPUT).json()
+    assert value["state"] == "CONFIRMING"
+    assert [row["message"] for row in value["events"] if row["type"] == "notice"] == ["The AI couldn't be reached, so fixed rules chose the test."]
+    other = site(Queue(tmp_path / "other.sqlite"))
+    value = other.post("/api/cases", json={**INPUT, "complaint": "The page looks odd."}).json()
+    assert (value["state"], value["reason"]) == ("NOT_SURE", "model_unavailable")
 
 
 def test_queue_capacity_second_browser_and_confirmation_permissions(tmp_path):
@@ -324,7 +339,6 @@ def test_changed_recording_hash_stops_before_any_observation(tmp_path):
 
 @pytest.mark.parametrize("failures", [2, 3])
 def test_box_glitch_is_retried_then_reported_with_a_safe_reason(tmp_path, monkeypatch, failures):
-    from gate1.connectors import ConnectorError
     from gate3 import runtime as module
 
     waits, tries = [], []

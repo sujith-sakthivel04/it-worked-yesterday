@@ -5,7 +5,6 @@ import os
 import socket
 import subprocess
 import sys
-from pathlib import Path
 from shutil import copyfile
 from time import monotonic, sleep, time
 from urllib.request import ProxyHandler, build_opener

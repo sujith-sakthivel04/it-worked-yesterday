@@ -458,7 +458,7 @@ const stage = (() => {
 
   function targets(item) {
     if (!item) return blank();
-    if (peeked !== null) return stackLayout(ratio > 1 ? {x: tall * ratio * .22, y: tall * .1, w: tall * ratio * .42, h: tall * .56} : {x: 0, y: -tall * .37, w: tall * ratio * .6, h: tall * .15});
+    if (peeked !== null) return stackLayout(ratio > 1 ? innerHeight < 480 ? {x: tall * ratio * .32, y: tall * .1, w: tall * ratio * .22, h: tall * .36} : {x: tall * ratio * .22, y: tall * .1, w: tall * ratio * .42, h: tall * .56} : {x: tall * ratio * .32, y: tall * .14, w: tall * ratio * .3, h: tall * .3});
     const at = placeOf(item.element);
     if (item.layout === "day") return dayLayout(at, item, shownHour);
     if (item.layout === "stack") return stackLayout(at);

@@ -50,7 +50,7 @@ A proven adapter is saved in the Box folder under a name made from the failure a
 
 A renamed field is repaired only when its value moved unchanged to exactly one new name. The adapter may write only the renamed fields and the reference, and the checks try a second made-up rate so a copied constant cannot pass.
 
-These parts have not run on Fly yet.
+Approve with undo, approve with keep, the guard and a renamed field in a visitor's own reply each ran on Fly on 31 December.
 
 ## Breaking it on purpose
 

@@ -170,7 +170,12 @@ def create_app(queue, model, supervisor, *, local=False, public_origin=None, rea
         try:
             test = await run_in_threadpool(model.choose, complaint.strip())
         except Exception:
-            queue.choose(case_id, False, "I could not reach the model to choose a test.")
+            # There is one kind of test, and the visitor still has to confirm it.
+            if APPLICABLE.search(complaint):
+                queue.emit(case_id, "notice", message="The AI couldn't be reached, so fixed rules chose the test.")
+                queue.choose(case_id, True)
+            else:
+                queue.choose(case_id, False, "I could not reach the model to choose a test.")
         else:
             queue.choose(case_id, test == {"type": "settle_total"} and bool(APPLICABLE.search(complaint)))
         status = queue.public(case_id, 0)

@@ -1,6 +1,5 @@
 """Judging limits, non-waking status, and an unavailable probe."""
 
-import json
 from time import time
 
 import pytest
