@@ -68,7 +68,7 @@ During a case, the page shows the steps, output and timings from each temporary 
 |---|---|
 | Synthetic local cases | 20 of 20 correct, including 4 expected “not sure” results. 8 fixes passed. |
 | Held-out local cases | 8 of 8 correct. 3 fixes passed. Both local sets used a stand-in for the AI. |
-| Live cases on Fly | 13 of 14 reached the expected result. 12 cases ended with a proven fix, 1 found the cause but no working fix, and 1 stopped before testing when a Box reply could not be verified. A separate setup stopped at the Box check. |
+| Live cases on Fly | 14 of 15 reached the expected result. 13 cases ended with a proven fix, 1 found the cause but no working fix, and 1 stopped before testing when a Box reply could not be verified. A separate setup stopped at the Box check. |
 | Rollback to the latest copy that worked with its own reply | Today's reply worked in 6, failed in 11, and was unknown or had no qualifying copy in 3. A copy that accepted today's reply was found in 10 cases. |
 | App history only | 3 right, 5 wrong, 12 unable to answer. |
 | AI reading only the difference, run 2 | 1 right, 6 unsure when an answer was expected, 13 confidently wrong, 0 without an answer. |

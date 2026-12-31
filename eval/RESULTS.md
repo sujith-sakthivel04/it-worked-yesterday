@@ -41,8 +41,8 @@ The cases were written before the evaluation code existed. Their hash was record
 
 The operator counted these runs from their records.
 
-- Fourteen cases started between 29 and 31 December. Thirteen reached the expected result. Twelve of those also proved a fix.
-- In one of the thirteen, the AI-written fix did not pass.
+- Fifteen cases started between 29 and 31 December. Fourteen reached the expected result. Thirteen of those also proved a fix.
+- In one of the fourteen, the AI-written fix did not pass.
 - The first Tuesday case stopped after 15 seconds because a saved reply in Box could not be verified. No test computer was opened. The reason was not recorded. A Box check passed minutes later, and a retry has since been added.
 - Live results cover Monday with a number reply, Monday with an unchanged reply, Tuesday with a number reply, and one whole reply with a renamed field. The other choices ran only on a local computer.
 - One Gate 3 setup failed at the Box check before any case ran.
