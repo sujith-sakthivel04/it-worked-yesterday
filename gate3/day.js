@@ -740,7 +740,7 @@ function savePicture(from) {
   const out = node("canvas"), g = out.getContext("2d");
   out.width = 1600;
   out.height = 840;
-  if (!stage.photo(g)) { g.fillStyle = "#2B0D0D"; g.fillRect(0, 0, 1600, 840); }
+  if (!stage.photo(g, el(from === "try" ? "try-slot" : "case-slot"))) { g.fillStyle = "#2B0D0D"; g.fillRect(0, 0, 1600, 840); }
   const title = el(from === "try" ? "try-verdict" : "verdict").textContent;
   const line = from === "try" ? measuredCase() ? "Measured earlier on one computer." : "" :
     mode === "recorded" ? "A recorded real run." : document.querySelector(".mode")?.textContent === "LOCAL TEST" ? "A local test." : "A live run on Fly.io Sprites.";
@@ -1127,7 +1127,13 @@ function follow() {
   document.querySelectorAll(".sheets i").forEach((sheet, index) => sheet.classList.toggle("on", index <= done));
   ambience();
 }
-addEventListener("scroll", follow, {passive: true});
+// Once for each picture on screen is enough, however many scroll events arrive.
+let following = false;
+addEventListener("scroll", () => {
+  if (following) return;
+  following = true;
+  requestAnimationFrame(() => { following = false; follow(); });
+}, {passive: true});
 addEventListener("resize", follow);
 el("fly-list").replaceChildren(...many("li", MADE.map(row => row[0])));
 el("chapters").replaceChildren(...CHAPTERS.map(([id, name, light]) => {
