@@ -6,12 +6,19 @@ const stage = (() => {
   const canvas = document.getElementById("stage");
   const still = matchMedia("(prefers-reduced-motion: reduce)"), mouse = matchMedia("(hover: hover)");
   const quiet = {ready: false, scene() {}, hour() {}, lanes() {}, fix() {}, open() {}, focus() {}, turn() { return 0; }, peek() {}, mood() {}, loupe() {}, photo() { return false; }};
-  let gl;
-  try { gl = canvas.getContext("webgl2", {antialias: false, depth: false, alpha: false, powerPreference: "high-performance"}); } catch { /* The page works without it. */ }
-  if (!gl) { canvas.hidden = true; return quiet; }
+  let main;
+  try { main = canvas.getContext("webgl2", {antialias: false, depth: false, powerPreference: "high-performance"}); } catch { /* The page works without it. */ }
+  if (!main) { canvas.hidden = true; return quiet; }
+  const gl = main;
 
   const chip = (() => { try { const more = gl.getExtension("WEBGL_debug_renderer_info"); return String(gl.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch { return ""; } })();
   const software = /swiftshader|llvmpipe|basic render|software/i.test(chip);
+  /* Pocket: how phones, tablets and most laptops draw the page. Only a separate graphics card gets the full picture.
+     The sky is one small picture that never moves, the glass sits in the page like any image, and the page's own styles draw the buttons.
+     So scrolling needs no script at all, and nothing can shake or fall behind. */
+  const touch = matchMedia("(hover: none) and (pointer: coarse)").matches, shared = /intel|uhd|iris|vega|radeon\(tm\) graphics|mali|adreno/i.test(chip);
+  let pocket = software || touch || shared;
+  try { const look = localStorage.getItem("iwy.look"); if (look) pocket = look === "pocket"; } catch { /* Optional. */ }
   /* Moods: top, middle, bottom, light position, light colour, ink colour, then how much sea, curtain and streak.
      The first six are the hours of the day. The rest belong to one chapter each. */
   const rgb = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255);
@@ -30,9 +37,7 @@ const stage = (() => {
   // Whole numbers give every graphics chip the same answer. Rounded fractions left hard seams on some phones.
   float hash(vec2 p){ uvec2 q=uvec2(ivec2(floor(p)))*uvec2(1597334673u,3812015801u); uint n=(q.x^q.y)*1597334673u; return float(n>>8)/16777216.; }`;
 
-  const programs = {
-    /* The sky is painted small and soft. Two moods can be on it at once while one pours over the other. */
-    sky: make(`#version 300 es
+  const skyShader = [`#version 300 es
       in vec2 at; out vec2 uv; void main(){ uv=at*.5+.5; gl_Position=vec4(at,0.,1.); }`, common + `
       in vec2 uv; out vec4 color; uniform float before[20],after[20]; uniform float ratio,time,pour,from; uniform sampler2D flow;
       float value(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y); }
@@ -66,7 +71,10 @@ const stage = (() => {
         vec3 s=paintSky(after,push,warp,n,fold);
         if(pour<1.){ float edge=pour*1.75-(from>0.?uv.y:1.-uv.y)-(n-.2)*.75, wet=smoothstep(0.,.05,edge);
           s=mix(paintSky(before,push,warp,n,fold),s,wet); s+=vec3(after[11],after[12],after[13])*.35*exp(-edge*edge*500.); }
-        color=vec4(s,1.); }`),
+        color=vec4(s,1.); }`];
+  const programs = {
+    /* The sky is painted small and soft. Two moods can be on it at once while one pours over the other. */
+    sky: make(...skyShader),
     /* A small map of where the air is moving. The pointer, the scroll and every press stir it. */
     flow: make(`#version 300 es
       in vec2 at; out vec2 uv; void main(){ uv=at*.5+.5; gl_Position=vec4(at,0.,1.); }`, common + `
@@ -79,8 +87,8 @@ const stage = (() => {
         v.y+=rush*(.6+.4*sin(uv.x*17.)); color=vec4(clamp(v,vec3(-1.5,-1.5,0.),vec3(1.5,1.5,1.)),1.); }`),
     back: make(`#version 300 es
       in vec2 at; out vec2 uv; void main(){ uv=at*.5+.5; gl_Position=vec4(at,0.,1.); }`, common + `
-      in vec2 uv; out vec4 color; uniform sampler2D air,words; uniform vec4 place; uniform float ink,time;
-      void main(){ vec3 s=texture(air,uv).rgb; vec2 w=(uv-place.xy)/place.zw;
+      in vec2 uv; out vec4 color; uniform sampler2D air,words; uniform vec4 place,look; uniform float ink,time;
+      void main(){ vec3 s=texture(air,look.xy+uv*look.zw).rgb; vec2 w=(uv-place.xy)/place.zw;
         if(ink>0.&&w.x>0.&&w.y>0.&&w.x<1.&&w.y<1.) s=mix(s,vec3(.086,.035,.02),texture(words,vec2(w.x,1.-w.y)).a*ink);
         s+=(hash(gl_FragCoord.xy+floor(fract(time)*997.))-.5)/70.; color=vec4(s,1.); }`),
     /* Pieces of the replies themselves drift past, and the moving air carries them. */
@@ -109,7 +117,7 @@ const stage = (() => {
         tex=uv; face=mat3(model)*spin(normal,k,turn); edge=kind.x; piece=r; cell=kind.zw;
         vec4 w=model*vec4(p*vec3(size,1.),1.); seen=w.xyz; gl_Position=view*w; }`, common + `
       centroid in vec2 tex; in vec3 face; in float edge; in vec3 seen; in vec2 cell; flat in float piece; out vec4 color;
-      uniform sampler2D behind,screen; uniform vec2 pixels; uniform vec3 eye,light,high; uniform float fade,burst,lit,plain,show; uniform vec2 size;
+      uniform sampler2D behind,screen; uniform vec2 pixels; uniform vec3 eye,light,high; uniform float fade,burst,lit,plain,show,alone; uniform vec2 size;
       void main(){
         vec2 at=gl_FragCoord.xy/pixels; vec3 n=normalize(face), v=normalize(eye-seen); if(dot(n,v)<0.) n=-n;
         vec2 rim=min(tex,1.-tex)*size; float e=min(rim.x,rim.y);
@@ -130,7 +138,7 @@ const stage = (() => {
           vec2 gone=min(cell,1.-cell)/max(fwidth(cell),1e-4); float cut=smoothstep(2.1,.3,min(gone.x,gone.y));
           float glint=pow(max(dot(n,normalize(v+vec3(-.42,.66,.5))),0.),42.);
           c+=mix(light,vec3(1.),.55)*torn*(edge<1.5?cut*(.22+.6*piece):.12); c+=light*glint*torn*(.25+.75*piece); }
-        color=vec4(mix(texture(behind,at).rgb,c,fade),1.); }`),
+        color=alone>.5?vec4(c*fade,fade):vec4(mix(texture(behind,at).rgb,c,fade),1.); }`),
     /* Lays the smoothed sheets over the page's picture. */
     lay: make(`#version 300 es
       in vec2 at; uniform vec4 part; void main(){ gl_Position=vec4(mix(part.xy,part.zw,at*.5+.5)*2.-1.,0.,1.); }`, common + `
@@ -194,7 +202,7 @@ const stage = (() => {
         color=vec4(c*edge*power,min(1.,glow)*.5*edge*power); }`)
   };
 
-  function make(vertex, fragment) {
+  function make(vertex, fragment, gl = main) {
     const program = gl.createProgram();
     for (const [type, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
       const shader = gl.createShader(type);
@@ -304,8 +312,12 @@ const stage = (() => {
   /* The page's picture is drawn straight to the screen, once. Only the sheets go through a smoothing buffer,
      and only the part a sheet or a control covers is copied for it to bend. */
   const smoothing = gl.createFramebuffer(), flat = gl.createFramebuffer(), paintBuffer = gl.createRenderbuffer(), depthBuffer = gl.createRenderbuffer(), sheets = texture(false);
+  /* In pocket the canvas itself holds nothing but glass, so what the glass bends is kept in a picture of its own. */
+  const whole_ = texture(false), wholeFrame = gl.createFramebuffer();
+  const places = () => pocket ? [wholeFrame, null] : [null];
   function capture([x0, y0, x1, y1]) {
     if (x1 <= x0 || y1 <= y0) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, places()[0]);
     gl.bindTexture(gl.TEXTURE_2D, behind);
     gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x0, y0, x0, y0, x1 - x0, y1 - y0);
   }
@@ -363,6 +375,7 @@ const stage = (() => {
   const pointer = {x: 0, y: 0, sx: 0, sy: 0};
   let scenes = [], hour = 6, shownHour = 6, mended = false, opened = 0, focused = 0, spin = -.78, peeked = null, mood = null, before = skies[5], after = skies[5], pour = 1, from = 1, toned = 6, drift = 0, seenScroll = scrollY, rush = 0, stir = [.5, .5, 0, 0], was = [.5, .5], press = [0, 0, 0], clear = 1, loose = 1, lensTime = 0, lenses = [];
   let sky = [...skies[5]], ratio = 1, width = 0, height = 0, density = 1, level = 0, last = 0, drawn = 0, started = 0, stirred = 0, resting = false, clock = 0, asleep = true, heading, headingKey = "", wordsSize = [1, 1], headingPlace = [0, 0, 1, 1];
+  let spotSeen = "", scrolled = 0;
   let plainTitle = false, coarse = false, busy = false, turnFor = 0, fontsReady = false, current = null;
 
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -374,9 +387,11 @@ const stage = (() => {
   const lens = 27 * Math.PI / 180, distance = 6;
   const tall = 2 * distance * Math.tan(lens / 2);
 
+  // How much of a full picture this one shows, from top to bottom.
+  const zoom = () => screenHigh() / height;
   function camera() {
     const eye = [pointer.sx * .34, pointer.sy * .2, distance];
-    const f = 1 / Math.tan(lens / 2), near = .4, far = 40;
+    const f = 1 / Math.tan(lens / 2) * zoom(), near = .4, far = 40;
     const project = new Float32Array([f / ratio, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]);
     const long = Math.hypot(...eye), z = eye.map(n => n / long);
     const xl = Math.hypot(z[2], z[0]), x = [z[2] / xl, 0, -z[0] / xl];
@@ -388,9 +403,50 @@ const stage = (() => {
   /* The picture is a little taller than the window and rides along with the page, so what is on it can't lag behind the words.
      Every place is measured from the top of the picture. */
   const spare = 64;
-  const boxOf = element => { const {left, right, top, bottom, width: w, height: h} = element.getBoundingClientRect(); return {left, right, top: top + spare, bottom: bottom + spare, width: w, height: h}; };
-  let held = null;
+  const origin = {x: 0, y: -spare};
+  const boxOf = element => { const {left, right, top, bottom, width: w, height: h} = element.getBoundingClientRect(); return {left: left - origin.x, right: right - origin.x, top: top - origin.y, bottom: bottom - origin.y, width: w, height: h}; };
+  /* In pocket the picture is only as big as the part of the page that has glass in it. The glass keeps the size it would have in a full picture. */
+  const haze = document.createElement("canvas"), home = canvas.parentElement;
+  haze.className = "haze"; haze.hidden = true; home.prepend(haze);
+  let window_ = 0, spot = "";
+  const screenHigh = () => pocket ? window_ || innerHeight : height;
+  function settle(item) {
+    let area, into = home;
+    const wide = document.documentElement.clientWidth;
+    window_ = haze.clientHeight || innerHeight;
+    if (peeked !== null) {
+      const [x, y, w, h] = menuPlace(), high = innerHeight;
+      area = {fixed: true, left: Math.max(0, x - w * .85), top: Math.max(0, y - h * .8), right: Math.min(wide, x + w * .85), bottom: Math.min(high, y + h * .8)};
+    } else {
+      if (!item) return false;
+      const box = item.element.getBoundingClientRect(), more = Math.max(24, box.height * (item.layout === "row" ? .2 : .32));
+      if (item.layout === "flight" || item.layout === "stack") {
+        into = item.element.parentElement;
+        const base = into.getBoundingClientRect();
+        area = item.layout === "flight" ? {left: 0, top: 0, right: base.width, bottom: base.height} :
+          {left: 0, top: Math.max(0, box.top - base.top - more), right: base.width, bottom: Math.min(base.height, box.bottom - base.top + more)};
+      } else area = {left: 0, top: Math.max(0, box.top + scrollY - more), right: wide, bottom: box.bottom + scrollY + more};
+    }
+    const w = Math.round(area.right - area.left), h = Math.round(area.bottom - area.top);
+    const key = [area.fixed, Math.round(area.left), Math.round(area.top), w, h].join();
+    if (canvas.parentElement !== into) { into.prepend(canvas); spot = ""; }
+    if (key !== spot) {
+      spot = key;
+      Object.assign(canvas.style, {transform: "none", position: area.fixed ? "fixed" : "absolute", left: Math.round(area.left) + "px", top: Math.round(area.top) + "px", width: w + "px", height: h + "px"});
+    }
+    const now = canvas.getBoundingClientRect();
+    origin.x = now.left; origin.y = now.top;
+    return true;
+  }
+  // Where the closed stack stands beside the menu: its middle and its size.
+  const menuPlace = () => innerWidth > innerHeight ? innerHeight < 480 ? [.82, .40, .22, .36] .map((v, at) => v * (at % 2 ? innerHeight : innerWidth)) : [.72, .40, .42, .56].map((v, at) => v * (at % 2 ? innerHeight : innerWidth)) :
+    [.82, .36, .3, .3].map((v, at) => v * (at % 2 ? innerHeight : innerWidth));
   function follow(item) {
+    if (pocket) return;
+    ride(item);
+  }
+  let held = null;
+  function ride(item) {
     // Parts that stay put while the page scrolls need a picture that stays put too.
     const stays = item && (item.layout === "flight" || item.layout === "stack") && getComputedStyle(item.element.parentElement).position === "sticky" &&
       Math.abs(item.element.parentElement.getBoundingClientRect().top) < 1;
@@ -399,16 +455,17 @@ const stage = (() => {
   }
   /* A page element becomes a place in the scene. */
   function placeOf(element) {
-    const box = boxOf(element), scale = tall / height;
+    const box = boxOf(element), scale = tall / screenHigh();
     return {x: (box.left + box.width / 2 - width / 2) * scale, y: (height / 2 - box.top - box.height / 2) * scale, w: box.width * scale, h: box.height * scale, box};
   }
 
   function pickScene() {
     let best = null, nearest = 1;
+    const high = pocket ? innerHeight : height;
     for (const item of scenes) {
-      const box = boxOf(item.element);
-      if (!box.width || box.bottom < 0 || box.top > height) continue;
-      const away = Math.abs(box.top + box.height / 2 - height / 2) / height;
+      const box = pocket ? item.element.getBoundingClientRect() : boxOf(item.element);
+      if (!box.width || box.bottom < 0 || box.top > high) continue;
+      const away = Math.abs(box.top + box.height / 2 - high / 2) / high;
       if (away < nearest) { nearest = away; best = item; }
     }
     return best;
@@ -420,7 +477,7 @@ const stage = (() => {
   // The day seen from its newest copy, with the older ones behind it.
   function dayLayout(at, item, time) {
     // A narrow screen keeps the older copies close, and lets a dropped copy fade before it reaches the side.
-    const goal = blank(), s = Math.min(at.w / 1.72, at.h / 1.3), narrow = ratio < 1, fan = narrow ? .07 : .27;
+    const goal = blank(), s = Math.min(at.w / 1.72, at.h / 1.3), narrow = innerWidth < innerHeight, fan = narrow ? .07 : .27;
     for (let i = 0; i < 6; i++) {
       const back = time - (i + 1), g = goal[i];
       if (back >= -.001) Object.assign(g, {x: at.x - .03 * s + back * fan * s, y: at.y - .13 * s + back * (narrow ? .12 : .235) * s, z: -back * .85, ry: -.34, fade: Math.min(1, 1.25 - back * .13)});
@@ -458,13 +515,17 @@ const stage = (() => {
 
   function targets(item) {
     if (!item) return blank();
+    if (peeked !== null && pocket) {
+      const [x, y, w, h] = menuPlace(), unit = tall / screenHigh();
+      return stackLayout({x: (x - origin.x - width / 2) * unit, y: (height / 2 - y + origin.y) * unit, w: w * unit, h: h * unit});
+    }
     if (peeked !== null) return stackLayout(ratio > 1 ? innerHeight < 480 ? {x: tall * ratio * .32, y: tall * .1, w: tall * ratio * .22, h: tall * .36} : {x: tall * ratio * .22, y: tall * .1, w: tall * ratio * .42, h: tall * .56} : {x: tall * ratio * .32, y: tall * .14, w: tall * ratio * .3, h: tall * .3});
     const at = placeOf(item.element);
     if (item.layout === "day") return dayLayout(at, item, shownHour);
     if (item.layout === "stack") return stackLayout(at);
     if (item.layout === "row") return rowLayout(at);
     // The flight follows the scroll position: back through the day, then round to the side.
-    const {hour: time, turn} = item.flight(), from = dayLayout(at, item, time), unit = tall / height;
+    const {hour: time, turn} = item.flight(), from = dayLayout(at, item, time), unit = tall / screenHigh();
     if (!turn) return from;
     const to = rowLayout({x: 0, y: .04 * tall, w: width * unit * .93, h: .42 * tall});
     return from.map((goal, index) => {
@@ -477,19 +538,22 @@ const stage = (() => {
 
   /* Levels of effort: how smooth the edges are, and the most dots drawn for each dot of the page.
      The page times its own frames, steps down within a second when they are late, and remembers what worked. */
-  const levels = [[4, 2], [4, 1.5], [2, 1.15], [2, .9], [0, .8], [0, .62]];
+  const full = [[4, 2], [4, 1.5], [2, 1.15], [2, .9], [0, .8], [0, .62]];
+  // In pocket the second number is the most dots in the whole picture.
+  const small = touch ? [[4, 9e5], [4, 6e5], [2, 4e5], [0, 2.4e5]] : [[4, 1.6e6], [4, 1.1e6], [2, 6e5], [0, 3e5]];
+  let levels = pocket ? small : full;
   const speed = {times: [], tried: [], locked: false, calmFor: 0, climbs: 0, mean: 0};
   function setLevel(value) {
     level = Math.max(0, Math.min(levels.length - 1, value));
     speed.times = []; speed.calmFor = 0; headingKey = "";
     // Blurring what passes under the floating controls is costly while the whole scene moves.
-    document.documentElement.classList.toggle("lite", level > 1);
-    try { localStorage.setItem("iwy.effort", level + " " + chip); } catch { /* Optional. */ }
+    document.documentElement.classList.toggle("lite", pocket || level > 1);
+    try { localStorage.setItem("iwy.pace", level + (pocket ? "p" : " ") + chip); } catch { /* Optional. */ }
   }
   let known = NaN;
   // What worked for one graphics chip says nothing about another, or about drawing without one.
-  try { const kept = localStorage.getItem("iwy.effort") || ""; if (kept.slice(2) === chip) known = parseInt(kept, 10); } catch { /* Optional. */ }
-  setLevel(known >= 0 ? known : software ? 4 : /intel|uhd|iris|vega|radeon\(tm\) graphics|mali|adreno/i.test(chip) ? 1 : 0);
+  try { const kept = localStorage.getItem("iwy.pace") || ""; if (kept.slice(1) === (pocket ? "p" : " ") + chip) known = parseInt(kept, 10); } catch { /* Optional. */ }
+  setLevel(known >= 0 ? known : pocket ? software ? 3 : 1 : 0);
   function judge(passed) {
     speed.times.push(passed);
     if (speed.times.length < 40) return;
@@ -504,7 +568,20 @@ const stage = (() => {
       const [first, now] = [speed.tried[0], speed.tried.at(-1)];
       if (speed.tried.length > 2 && now[0] > first[0] && now[1] > first[1] * .92) { speed.locked = true; setLevel(first[0]); }
       else if (level < levels.length - 1) setLevel(level + 1);
+      else if (!pocket) goSmall();
     } else if (mean < 17.4 && level > 1 && speed.climbs < 3 && ++speed.calmFor > 9) { speed.climbs++; speed.tried = []; setLevel(level - 1); }
+  }
+  // A computer that can't keep up even with the smallest full picture gets the pocket one.
+  function goSmall() {
+    pocket = true; levels = small; speed.tried = []; speed.climbs = 9; width = 0; toned = 0;
+    canvas.classList.remove("held");
+    try { localStorage.setItem("iwy.look", "pocket"); } catch { /* Optional. */ }
+    setLevel(2); dress();
+  }
+  function dress() {
+    document.documentElement.classList.toggle("pocket", pocket);
+    haze.hidden = !pocket;
+    if (pocket) openHaze();
   }
   let device = null, samples = -1;
   if (window.ResizeObserver) try {
@@ -512,19 +589,27 @@ const stage = (() => {
   } catch { /* Older browsers round instead. */ }
   function resize() {
     // The canvas stops at the scrollbar, so its own size counts, not the window's.
-    const wide = canvas.clientWidth, high = canvas.clientHeight, ask = devicePixelRatio || 1, [edges, most] = levels[level];
+    const wide = canvas.clientWidth, high = canvas.clientHeight, ask = devicePixelRatio || 1, [edges, limit] = levels[level];
+    const most = pocket ? Math.min(2.25, Math.sqrt(limit / Math.max(1, wide * high))) : limit;
     const scale = Math.min(1, most / ask), full = device && Math.abs(device[0] - wide * ask) < 2 ? device : [Math.round(wide * ask), Math.round(high * ask)];
     const across = Math.max(1, Math.round(full[0] * scale)), down = Math.max(1, Math.round(full[1] * scale));
     if (wide === width && high === height && across === canvas.width && down === canvas.height && edges === samples) return;
     width = wide; height = high; ratio = width / height; density = across / width; samples = edges;
+    document.documentElement.classList.toggle("soft", coarse = pocket || plainTitle || density < Math.min(ask, 1.12));
+    allocate(across, down, edges);
+  }
+  function allocate(across, down, edges) {
     canvas.width = across; canvas.height = down;
-    document.documentElement.classList.toggle("soft", coarse = plainTitle || density < Math.min(ask, 1.12));
-    for (const [image, format, kind] of [[behind, gl.RGB8, gl.RGB], [sheets, gl.RGBA8, gl.RGBA]]) {
+    for (const [image, format, kind] of [[behind, gl.RGB8, gl.RGB], [sheets, gl.RGBA8, gl.RGBA], ...pocket ? [[whole_, gl.RGB8, gl.RGB]] : []]) {
       gl.bindTexture(gl.TEXTURE_2D, image);
       gl.texImage2D(gl.TEXTURE_2D, 0, format, across, down, 0, kind, gl.UNSIGNED_BYTE, null);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, flat);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheets, 0);
+    if (pocket) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, wholeFrame);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, whole_, 0);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, smoothing);
     const samplesHere = Math.min(edges, gl.getParameter(gl.MAX_SAMPLES));
     for (const [buffer, format, place] of [[paintBuffer, gl.RGBA8, gl.COLOR_ATTACHMENT0], [depthBuffer, gl.DEPTH_COMPONENT16, gl.DEPTH_ATTACHMENT]]) {
@@ -572,6 +657,7 @@ const stage = (() => {
 
   function ribbonBetween(view, a, b, wide, growing, fresh) {
     const put = p => { const v = [0, 1, 3].map(r => view[r] * p[0] + view[4 + r] * p[1] + view[8 + r] * p[2] + view[12 + r]); return [v[0] / v[2], v[1] / v[2]]; };
+    wide *= zoom();
     const p = put(a), q = put(b), dx = (q[0] - p[0]) * ratio, dy = q[1] - p[1], long = Math.hypot(dx, dy) || 1;
     const ox = -dy / long * wide / ratio, oy = dx / long * wide, start = p[0] * ratio * 4, run = start + long * 4;
     gl.bindVertexArray(ribbon.vao);
@@ -583,6 +669,7 @@ const stage = (() => {
   }
   function flare(view, a, wide) {
     const v = [0, 1, 3].map(r => view[r] * a[0] + view[4 + r] * a[1] + view[8 + r] * a[2] + view[12 + r]);
+    wide *= zoom();
     const x = v[0] / v[2], y = v[1] / v[2], w = wide / ratio;
     gl.bindVertexArray(ribbon.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, ribbon.buffer);
@@ -627,7 +714,7 @@ const stage = (() => {
     // Sixty pictures a second at most, and thirty while only the sky is moving. That keeps a laptop cool enough to stay fast.
     // Without a graphics chip it is half of that. The page still scrolls smoothly, because the picture rides along with it.
     const passed = now - last, active = !resting || pour < 1 || now - stirred < 1200;
-    if (last && passed < (software ? active ? 28 : 90 : active ? 11 : 30)) return requestAnimationFrame(frame);
+    if (last && passed < (software ? active ? 28 : 90 : active ? pocket ? 14 : 11 : 30)) return requestAnimationFrame(frame);
     // Judge speed once the page has settled, and try the better level again if things calm down.
     started ||= now;
     if (last && active && busy && now - started > 700 && passed < 400) judge(passed);
@@ -636,14 +723,18 @@ const stage = (() => {
     const gap = Math.min(.05, (now - drawn) / 1000 || .016);
     drawn = now;
     clock += gap;
-    resize();
     const calm = still.matches, soft = rate => calm ? 1 : 1 - Math.exp(-gap * rate);
-    pointer.sx = lerp(pointer.sx, calm ? 0 : pointer.x, soft(3.5));
-    pointer.sy = lerp(pointer.sy, calm ? 0 : pointer.y, soft(3.5));
+    pointer.sx = lerp(pointer.sx, calm || touch ? 0 : pointer.x, soft(3.5));
+    pointer.sy = lerp(pointer.sy, calm || touch ? 0 : pointer.y, soft(3.5));
     shownHour = lerp(shownHour, hour, soft(7));
     const next = pickScene();
     const jumped = next && next !== current;
     current = next || current;
+    const shown = pocket ? settle(next) : true, moved = pocket && (jumped || spotSeen !== spot);
+    spotSeen = spot;
+    if (shown) resize();
+    // The picture is somewhere else now, so the sheets start there instead of flying across.
+    if (moved) for (const pane of panes) { pane.away = true; if (jumped) pane.fade = 0; }
     const light = peeked ?? mood ?? shownHour, low = Math.min(skies.length, Math.floor(light)), mix = light - low;
     const aim = mix ? skies[low - 1].map((value, index) => lerp(value, skies[low][index], mix)) : skies[low - 1];
     if (light !== toned) document.documentElement.style.backgroundColor = `rgb(${[3, 4, 5].map(at => Math.round((aim[at] * .5 + aim[at + 3] * .5) * 255)).join()})`;
@@ -662,7 +753,7 @@ const stage = (() => {
     loose = lerp(loose, light === skies.length ? 0 : 1, soft(4));
     clear = lerp(clear, peeked === null ? 1 : 0, soft(9));
     sky = sky.map((value, index) => lerp(value, aim[index], soft(3.2)));
-    if (!calm) blow(gap);
+    if (!calm && !pocket) blow(gap);
 
     if (next?.layout === "row") for (const pair of beams) for (const beam of pair) {
       if (!beam.result) continue;
@@ -678,7 +769,8 @@ const stage = (() => {
     targets(next).forEach((goal, index) => {
       const pane = panes[index];
       if (["x", "y", "z", "s", "fade", "ry", "burst"].some(key => Math.abs(pane[key] - goal[key]) > .004)) resting = false;
-      const quick = soft(jumped && pane.fade < .05 ? 99 : 11);
+      const quick = pane.away ? 1 : soft(jumped && pane.fade < .05 ? 99 : 11);
+      pane.away = false;
       for (const key of ["x", "y", "z", "s"]) pane[key] = lerp(pane[key], goal[key], next?.layout !== "flight" && pane.scroll !== scrollY && key === "y" ? 1 : quick);
       pane.scroll = scrollY;
       pane.ry = lerp(pane.ry, goal.ry, soft(8));
@@ -693,9 +785,15 @@ const stage = (() => {
       const position = Math.min(6, index + 1), result = next?.result?.(position) || "P", key = [next?.day?.() || "monday", index === 5 && mended ? "P" : result, fontsReady].join();
       if (index < 6 && next && pane.key !== key && (painted++ < 1 || !drawnOnce)) { pane.key = key; const [d, r] = key.split(","); paint(pane.screen, screenFor(position, d, r)); }
     });
-    follow(next);
-    draw(next);
-    drawLenses(gap);
+    if (pocket) {
+      drawHaze(now);
+      // At rest the glass only sways a little, so it can wait while the page moves.
+      if (shown && (moved || !resting || next?.layout === "flight" || peeked !== null || now - scrolled > 160)) draw(next);
+    } else {
+      follow(next);
+      draw(next);
+      drawLenses(gap);
+    }
     requestAnimationFrame(frame);
     stage.pace = {level, mean: speed.mean, chip, locked: speed.locked};
   }
@@ -723,13 +821,9 @@ const stage = (() => {
     stir[2] *= .5; stir[3] *= .5; press[2] = 0;
   }
 
-  function drawSky() {
-    const time = still.matches ? 20 : clock;
+  function paintAir(painting, wide, time) {
+    const use = programs.sky;
     gl.activeTexture(gl.TEXTURE0);
-    const ink = drawHeading() * clear, place = headingPlace;
-    let use = programs.sky;
-    const painting = paintings[ratio < 1 ? 1 : 0];
-    if (level < 2 || pour < 1 || (turnFor ^= 1)) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, painting.frame);
     gl.viewport(0, 0, painting.wide, painting.high);
     gl.useProgram(use.program);
@@ -737,28 +831,87 @@ const stage = (() => {
     gl.uniform1i(use.at.flow, 0);
     gl.uniform1fv(use.at.before, before);
     gl.uniform1fv(use.at.after, after);
-    gl.uniform1f(use.at.ratio, ratio);
+    gl.uniform1f(use.at.ratio, wide);
     gl.uniform1f(use.at.time, time);
     gl.uniform1f(use.at.pour, pour);
     gl.uniform1f(use.at.from, from);
     gl.bindVertexArray(screenQuad.vao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
-
-    gl.bindVertexArray(screenQuad.vao);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    use = programs.back;
+  }
+  // The part of the painted sky that one picture covers.
+  function lookThrough(painting, part, ink, time) {
+    const use = programs.back;
     gl.useProgram(use.program);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, painting.image);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, words);
     gl.uniform1i(use.at.air, 0);
     gl.uniform1i(use.at.words, 1);
-    gl.uniform4fv(use.at.place, place);
+    gl.uniform4fv(use.at.look, part);
+    gl.uniform4fv(use.at.place, headingPlace);
     gl.uniform1f(use.at.ink, ink);
     gl.uniform1f(use.at.time, time);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  /* The sky has a small canvas of its own that never moves. The glass keeps a copy, because it bends what is behind it. */
+  const hazes = [[320, 180], [180, 320]].map(([wide, high]) => target(wide, high, gl.RGBA8, gl.UNSIGNED_BYTE));
+  let air = hazes[0], hazed = 0, hazeGl = null, hazeUse = null;
+  function openHaze() {
+    if (hazeGl) return;
+    hazeGl = haze.getContext("webgl2", {antialias: false, depth: false, alpha: false});
+    if (!hazeGl) return;
+    hazeUse = make(...skyShader, hazeGl);
+    hazeGl.useProgram(hazeUse.program);
+    hazeGl.bindBuffer(hazeGl.ARRAY_BUFFER, hazeGl.createBuffer());
+    hazeGl.bufferData(hazeGl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), hazeGl.STATIC_DRAW);
+    hazeGl.enableVertexAttribArray(0);
+    hazeGl.vertexAttribPointer(0, 2, hazeGl.FLOAT, false, 0, 0);
+    // Still air: a single dot that pushes nothing.
+    hazeGl.bindTexture(hazeGl.TEXTURE_2D, hazeGl.createTexture());
+    hazeGl.texImage2D(hazeGl.TEXTURE_2D, 0, hazeGl.RGBA, 1, 1, 0, hazeGl.RGBA, hazeGl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    hazeGl.texParameteri(hazeGl.TEXTURE_2D, hazeGl.TEXTURE_MIN_FILTER, hazeGl.NEAREST);
+  }
+  function drawHaze(now) {
+    // A change of mood needs more pictures than a slow drift.
+    if (now - hazed < (pour < 1 ? software ? 60 : 30 : still.matches ? 400 : software ? 220 : touch ? 90 : 60)) return;
+    hazed = now;
+    const wide = haze.clientWidth || innerWidth, high = haze.clientHeight || innerHeight, time = still.matches ? 20 : clock;
+    air = hazes[wide < high ? 1 : 0];
+    paintAir(air, wide / high, time);
+    if (!hazeUse) return;
+    if (haze.width !== air.wide || haze.height !== air.high) { haze.width = air.wide; haze.height = air.high; hazeGl.viewport(0, 0, air.wide, air.high); }
+    const at = hazeUse.at;
+    hazeGl.uniform1fv(at.before, before); hazeGl.uniform1fv(at.after, after);
+    for (const [name, value] of [["ratio", wide / high], ["time", time], ["pour", pour], ["from", from]]) hazeGl.uniform1f(at[name], value);
+    hazeGl.drawArrays(hazeGl.TRIANGLE_STRIP, 0, 4);
+  }
+  // What the glass can bend, then an empty canvas for the glass itself.
+  function drawBase() {
+    const wide = haze.clientWidth || innerWidth, high = haze.clientHeight || innerHeight;
+    gl.bindVertexArray(screenQuad.vao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, wholeFrame);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    lookThrough(air, [origin.x / wide, 1 - (origin.y + height) / high, width / wide, height / high], 0, clock);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  function drawSky() {
+    const time = still.matches ? 20 : clock;
+    gl.activeTexture(gl.TEXTURE0);
+    const ink = drawHeading() * clear, place = headingPlace;
+    const painting = paintings[ratio < 1 ? 1 : 0];
+    if (level < 2 || pour < 1 || (turnFor ^= 1)) paintAir(painting, ratio, time);
+
+    gl.bindVertexArray(screenQuad.vao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    let use = programs.back;
+    lookThrough(painting, [0, 0, 1, 1], ink, time);
 
     if (!fontsReady) { gl.activeTexture(gl.TEXTURE0); return; }
     use = programs.bits;
@@ -789,16 +942,18 @@ const stage = (() => {
 
   function draw(item) {
     const {eye, view} = camera();
-    drawSky();
+    if (pocket) drawBase(); else drawSky();
     const row = item?.layout === "row" && peeked === null, step = row ? item.step || placeOf(item.element).w / 6 : 1;
     const across = panes[3].ry > .3 && item?.layout !== "stack" && peeked === null;
     const order = [...panes].filter(pane => pane.fade > .01).sort((a, b) => across ? a.x - b.x : a.z - b.z);
     const together = row ? order.filter(pane => pane.index < 6) : [];
-    if (row) for (const pane of together) drawBeam(view, pane.index, false, step, pane.fade);
+    const beamsOf = half => { if (row) for (const place of places()) { gl.bindFramebuffer(gl.FRAMEBUFFER, place); for (const pane of together) drawBeam(view, pane.index, half, step, pane.fade); } };
+    beamsOf(false);
     // Sheets in a row barely overlap, so they share one copy of the picture. Stacked ones each bend the sheets behind them.
     if (together.length) drawSheets(together, view, eye, across);
     for (const pane of order) if (!together.includes(pane)) drawSheets([pane], view, eye, across);
-    if (row) for (const pane of together) drawBeam(view, pane.index, true, step, pane.fade);
+    beamsOf(true);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
   function drawSheets(list, view, eye, across) {
@@ -823,6 +978,7 @@ const stage = (() => {
     gl.uniform1f(use.at.time, still.matches ? 0 : clock);
     gl.uniform1i(use.at.behind, 0);
     gl.uniform1i(use.at.screen, 1);
+    gl.uniform1f(use.at.alone, pocket ? 1 : 0);
     gl.bindVertexArray(glass.vao);
     for (const pane of list) {
       const {index} = pane, c = Math.cos(pane.ry), s = Math.sin(pane.ry), k = pane.s;
@@ -852,7 +1008,7 @@ const stage = (() => {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(screenQuad.vao);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    for (const place of places()) { gl.bindFramebuffer(gl.FRAMEBUFFER, place); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
     gl.disable(gl.BLEND);
   }
 
@@ -979,9 +1135,11 @@ const stage = (() => {
   document.documentElement.addEventListener("pointerleave", () => { drop.on = false; });
   addEventListener("pointermove", event => { pointer.x = event.clientX / (width || 1) * 2 - 1; pointer.y = 1 - (event.clientY + spare) / (height || 1) * 2; }, {passive: true});
   for (const name of ["pointermove", "pointerdown", "scroll", "keydown", "input"]) addEventListener(name, () => { stirred = performance.now(); }, {passive: true, capture: true});
+  addEventListener("scroll", () => { scrolled = performance.now(); }, {passive: true});
   document.addEventListener("visibilitychange", wake);
-  canvas.addEventListener("webglcontextlost", () => { asleep = true; canvas.hidden = true; document.documentElement.classList.remove("glass", "soft"); });
+  canvas.addEventListener("webglcontextlost", () => { asleep = true; canvas.hidden = haze.hidden = true; document.documentElement.classList.remove("glass", "soft", "pocket"); });
   document.documentElement.classList.add("glass");
+  dress();
   heading = document.querySelector("[data-glass]");
   Promise.all(["800 extra-condensed 60px Archivo", "600 30px Archivo"].map(font => document.fonts.load(font))).catch(() => {}).then(() => {
     fontsReady = true; headingKey = "";
@@ -1019,15 +1177,31 @@ const stage = (() => {
     mood(value) { mood = value; },
     loupe(on, x, y) { y += spare; if (on && loupe.size < 1) { loupe.x = x; loupe.y = y; } loupe.on = on; if (on) { loupe.tx = x; loupe.ty = y; } },
     /* A picture of the glass as it stands, ready for words. */
-    photo(target) {
-      const out = target.canvas, cut = Math.min(canvas.width / out.width, canvas.height / out.height), high = tall * cut * out.height / canvas.height;
+    photo(target, slot) {
+      const out = target.canvas, was_ = pocket, size = [width, height, ratio, density];
+      if (was_) {
+        // The saved picture shows the whole scene, so it needs a full canvas for a moment.
+        pocket = false; width = out.width; height = out.height; ratio = width / height; density = 1;
+        allocate(width, height, 4);
+      }
+      const cut = Math.min(canvas.width / out.width, canvas.height / out.height), high = tall * cut * out.height / canvas.height;
       const wide = high * out.width / out.height * .92, kept = panes.map(pane => ({...pane})), title = heading;
+      for (const pair of beams) for (const beam of pair) if (beam.result && beam.at < 1) Object.assign(beam, {at: 1, wait: 0, landed: clock - 9});
       rowLayout({x: 0, y: high * .16, w: wide, h: high * .56}).forEach((goal, index) => Object.assign(panes[index], goal));
-      heading = null;
+      // A picture taken just after a jump shows the finished sky and the finished screens.
+      const flowing = pour, shownBy = scenes.find(item => item.element === slot) || pickScene() || current;
+      for (let index = 0; index < 6; index++) {
+        const day = shownBy?.day?.() || "monday", result = index === 5 && mended ? "P" : shownBy?.result?.(index + 1) || "P", key = [day, result, fontsReady].join();
+        // The beams may have gone, because their part of the page is off the screen. A broken copy stays broken.
+        panes[index].burst = result === "F" ? Math.max(.2, panes[index].burst) : 0;
+        if (panes[index].key !== key) { kept[index].key = panes[index].key = key; paint(panes[index].screen, screenFor(index + 1, day, result)); }
+      }
+      heading = null; pour = 1; turnFor = 0;
       draw({layout: "row", step: wide / 6});
-      heading = title;
+      heading = title; pour = flowing;
       target.drawImage(canvas, (canvas.width - cut * out.width) / 2, (canvas.height - cut * out.height) / 2, cut * out.width, cut * out.height, 0, 0, out.width, out.height);
       kept.forEach((pane, index) => Object.assign(panes[index], pane));
+      if (was_) { pocket = true; [width, height, ratio, density] = size; width = 0; }
       return true;
     }
   };

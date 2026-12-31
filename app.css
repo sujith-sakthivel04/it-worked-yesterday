@@ -25,6 +25,8 @@ body[data-sky="day"] { --text: var(--ink); --bad: #8F1D05; --glow: #7A1650; --li
 body { --text: var(--white); --bad: #FFB79B; --glow: var(--dusk); --tray: #0000004D; color: var(--text); transition: color .45s; margin: 0; min-height: 100vh; display: flex; flex-direction: column; overflow-x: clip; position: relative; }
 .sky { position: absolute; inset: 0; overflow: clip; z-index: -1; pointer-events: none; }
 #stage { position: absolute; left: 0; top: 0; width: 100%; height: calc(100vh + 128px); height: calc(100lvh + 128px); will-change: transform; }
+.haze { position: fixed; z-index: -2; left: 0; top: 0; width: 100%; height: 100vh; height: 100lvh; }
+.pocket #stage { will-change: auto; z-index: -1; pointer-events: none; }
 #stage.held { position: fixed; top: -64px; }
 html:not(.glass) body { background: linear-gradient(#150809, #2B0D0D 60%, #9C2A15) fixed; }
 html:not(.glass) .hero { background: linear-gradient(#F0633A, #FF8A3D 55%, #FFC25E); }
@@ -53,13 +55,12 @@ pre { max-width: 100%; overflow: auto; padding: .9rem 1.1rem; background: var(--
 .site-header { position: fixed; inset: 0 0 auto; z-index: 5; display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: .55rem var(--gutter) 0; pointer-events: none; transition: color .4s, opacity .3s; }
 body[data-sky="day"] :is(.site-header, .menu) { color: var(--ink); }
 .bar { position: relative; flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem 2rem; min-height: 4.4rem; padding: .5rem .6rem .5rem 1.6rem; border-radius: 24px; pointer-events: auto; }
-.bar::before { content: ""; position: absolute; inset: 3px; border-radius: 21px; backdrop-filter: blur(9px); background: #1B0A0AEB; box-shadow: inset 0 0 0 1.5px #FFF8F130, 0 0 0 1px #FFF8F122, 0 .5rem 1.6rem #0000002E; transition: background-color .4s; z-index: -1; }
+.bar::before { content: ""; position: absolute; inset: 3px; border-radius: 21px; background: #1B0A0AF2; box-shadow: inset 0 0 0 1.5px #FFF8F130, 0 0 0 1px #FFF8F122, 0 .5rem 1.6rem #0000002E; transition: background-color .4s; z-index: -1; }
 body[data-sky="day"] .bar::before { background: #FFF3E8D9; }
 .lite .bar::before { backdrop-filter: none; background: #1B0A0A; }
 .lite body[data-sky="day"] .bar::before { background: #FFF3E8; }
 .lite .tour::before { backdrop-filter: none; background: #1B0A0AEB; }
 .lite dialog:not(.menu) { backdrop-filter: none; background: #1B0A0AF7; }
-.lite .steps h3 { animation: none; }
 .pace { position: fixed; left: 8px; bottom: 8px; z-index: 99; margin: 0; padding: .4rem .7rem; background: #000; color: #fff; font: 600 .85rem/1.4 var(--mono); }
 .brand { display: grid; flex-shrink: 0; }
 .bar button { background: none; border: 0; }
@@ -222,6 +223,21 @@ html:not(.glass) body[data-sky="day"] .primary { background: var(--ink); }
 .live-link { font-weight: 700; text-underline-offset: .2em; padding-block: .7rem; }
 [data-mode="recorded"] #begin, [data-mode="recorded"] #begin-again, [data-mode="recorded"] #again { display: none; }
 
+/* Pocket: the same glass, drawn by the page itself. Light runs along the edge, and the liquid rises when it is pressed. */
+.pocket { --edge: #FFF8F199; --body: #FFF8F11F; --streak: #FFF8F133; --pour: var(--white); }
+.pocket body[data-sky="day"] { --edge: #FFFFFFD9; --body: #FFFFFF4D; --streak: #FFFFFF80; --pour: var(--ink); }
+.pocket :is(main .primary, main .secondary, main .answer, main .choice, main .day-option, main .reply-option, .menu-close, .menu-lens) {
+  border-radius: 14px; background: linear-gradient(var(--pour), var(--pour)) 0 100% / 100% 0 no-repeat, linear-gradient(106deg, transparent 40%, var(--streak) 40.5% 52%, transparent 52.5% 56%, var(--streak) 56.5% 59%, transparent 59.5%) 0 0 / 260% 100% no-repeat, var(--body);
+  box-shadow: inset 0 0 0 1.5px var(--edge), inset 0 -.7rem .8rem -.7rem var(--edge), 0 .2rem .7rem -.3rem #16090540;
+  transition: background-size .4s cubic-bezier(.2, 1, .3, 1), background-position .7s cubic-bezier(.2, 1, .3, 1), color .16s .08s, scale .15s;
+}
+.pocket :is(.menu-close, .menu-lens) { border-radius: 24px; }
+.pocket :is(main .primary, main .answer.right, main :is(.secondary, .answer, .choice)[aria-pressed="true"], main :is(.day-option, .reply-option):has(input:checked), main :is(.secondary, .answer, .choice):focus-visible, .menu-close:focus-visible) { background-size: 100% 100%, 260% 100%, auto; }
+.pocket :is(main .primary, main .secondary, main .answer, main .choice, main .day-option, main .reply-option, .menu-close):active { background-size: 100% 100%, 260% 100%, auto; background-position: 0 100%, 100% 0, 0 0; }
+.pocket :is(main .secondary, main .answer, main .choice, .menu-close):active:not(:disabled) { color: var(--ink); }
+.pocket body[data-sky="day"] :is(.secondary, .answer, .choice, .menu-close):active:not(:disabled) { color: var(--white); }
+@media (hover: hover) { .pocket :is(main .secondary, main .answer, main .choice, .menu-close):hover:not(:disabled) { background-size: 100% 100%, 260% 100%, auto; } }
+
 /* The day */
 .hero { position: relative; color: var(--ink); height: 100vh; height: 100svh; min-height: min(36rem, 100svh); max-height: 78rem; overflow: clip; }
 .hero h1 { position: absolute; left: calc(var(--gutter) - .5vw); top: 6.3rem; font-size: min(19vw, 29svh); line-height: .8; letter-spacing: -.022em; white-space: nowrap; }
@@ -288,8 +304,8 @@ html:not(.glass) .dawn { background: #FFF1CF; }
     .act h2 { perspective: 60rem; }
     .act .word { animation: pane linear both; animation-timeline: view(); animation-range: entry calc(0% + var(--i) * 9%) cover calc(24% + var(--i) * 2.5%); transform-origin: 0 50%; }
     @keyframes pane { from { opacity: 0; transform: translateX(5rem) rotateY(78deg); } }
-    .steps h3 { animation: widen linear both; animation-timeline: view(); animation-range: cover 5% cover 95%; white-space: nowrap; }
-    @keyframes widen { 0%, 100% { font-variation-settings: "wdth" 62, "wght" 300; } 45%, 55% { font-variation-settings: "wdth" 112, "wght" 800; } }
+    .steps h3 { transform-origin: 0 50%; animation: widen linear both; animation-timeline: view(); animation-range: cover 5% cover 95%; white-space: nowrap; }
+    @keyframes widen { 0%, 100% { transform: scaleX(.8); opacity: .55; } 45%, 55% { transform: none; opacity: 1; } }
     .slats { animation: rise linear both; animation-timeline: view(); animation-range: entry 10% entry 160%; }
     @keyframes rise { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
   }
@@ -630,14 +646,15 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
   .film thead th:not(:first-child) { border-top: 1px solid var(--line); padding-block: .45rem; }
   .film thead strong { font-size: 1.5rem; }
   .hero h1 { font-size: min(25.6vw, 24svh); top: 5.4rem; left: calc(var(--gutter) - .5vw); }
-  .day-slot { left: 0; right: 0; width: auto; top: calc(4rem + min(36vw, 34svh)); height: min(66vw, 38svh); }
+  .day-slot { left: 0; right: 0; width: auto; }
   .grab { display: none; }
   .fly-slot { left: 0; right: 0; width: auto; top: 38%; height: 44%; }
   .fly-words { top: 5.5rem; width: auto; right: var(--gutter); }
   .fly-hour { font-size: min(30vw, 22svh); }
   .fly-says { margin-top: .6rem; }
   .fly-list { font-size: 1rem; gap: .1rem 1.1rem; }
-  .dawn-slot { left: 12vw; right: 12vw; width: auto; top: 10%; height: 32%; }
+  /* On a tall screen the stack takes whatever height the words leave. */
+  .dawn-slot { position: relative; inset: auto; width: auto; height: auto; flex: 1 1 0; min-height: 0; max-height: 26rem; margin: 5.6rem 12vw 2.2rem; }
   .dawn h2 { font-size: min(20vw, 18svh); }
   .hours { font-size: .98rem; }
   .intro { width: auto; right: var(--gutter); bottom: 12.6rem; }
@@ -667,14 +684,14 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
   .brand .mode { font-size: .75rem; }
   .where { display: none; }
   .tour { left: .7rem; width: calc(100vw - 1.4rem); }
-  .menu[open] { grid-template-columns: minmax(0, 1fr); }
+  .menu[open] { grid-template-columns: minmax(0, 1fr); row-gap: 1rem; padding-bottom: 1rem; }
   .menu-side { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.4rem; }
   .menu-side button { font-size: 1rem; line-height: 1.25; align-content: end; }
   .reel small { display: none; }
   .reel .ticks { height: 1.6rem; }
   .reel .deck { height: 2.4rem; }
   .reel .deck i { height: 2rem; width: 1.5rem; }
-  .chapters a { font-size: min(6.6svh, 12vw); padding-block: .12em; line-height: .9; }
+  .chapters a { font-size: min(5.9svh, 12vw); padding-block: .12em; line-height: .9; }
   dialog:not(.menu) { padding: 1.2rem 1.1rem; }
   #recording-options { justify-items: stretch; }
   .papers { grid-template-columns: minmax(0, 1fr); }
@@ -711,8 +728,27 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
   .sound svg { width: 2.5rem; }
   .bar .menu-open { padding: 0 .8rem; }
   .brand .mode { font-size: .7rem; }
-  .dawn-slot { height: 17%; }
   .cut { min-width: 5rem; padding-inline: .5rem; }
+}
+/* A tall screen stacks the first page in a column, and the glass takes the height that is left. Nothing can cover anything else. */
+@media (max-aspect-ratio: 1/1) {
+  .hero { display: flex; flex-direction: column; height: auto; min-height: min(100svh, 60rem); max-height: none; padding-top: 5.2rem; }
+  .hero h1 { position: relative; inset: auto; margin: 0 0 0 calc(var(--gutter) - .5vw); font-size: min(25.6vw, 14svh); line-height: .84; }
+  .day-slot { position: relative; inset: auto; flex: 1 0 min(9.5rem, 24svh); max-height: 90vw; margin-block: auto; }
+  .intro { position: relative; inset: auto; padding-inline: var(--gutter); gap: .7rem; }
+  .clock { position: relative; inset: auto; padding-top: .5rem; gap: .3rem; }
+}
+@media (max-aspect-ratio: 1/1) and (max-width: 40rem) {
+  .intro .actions { display: flex; flex-wrap: nowrap; width: 100%; }
+  .intro .actions > * { flex: 1 1 0; min-width: 0; white-space: normal; line-height: 1.15; }
+  .intro .deck { display: none; }
+}
+@media (max-aspect-ratio: 1/1) and (max-height: 46rem) {
+  .hero { padding-top: 4.9rem; }
+  .day-slot { flex-basis: 7.6rem; }
+  .clock { grid-template-columns: minmax(0, 1fr) auto; column-gap: .8rem; padding-bottom: .5rem; }
+  .clock-says { font-size: .95rem; line-height: 1.25; }
+  .clock .secondary { white-space: normal; max-width: 8.6rem; line-height: 1.15; align-self: center; }
 }
 /* A phone on its side: the title, one line of words and the clock share a very low screen. */
 @media (max-height: 30rem) and (min-aspect-ratio: 1/1) {
@@ -723,8 +759,8 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
   .act { padding-top: 5.4rem; }
   body:not([data-screen="start"]) main { padding-top: 5.2rem; }
   .hero { min-height: 21rem; max-height: none; }
-  .hero h1 { top: 4.5rem; font-size: min(19vw, 23svh); }
-  .day-slot { top: 15%; height: 45%; }
+  .hero h1 { top: 4.4rem; font-size: min(19vw, 21svh); }
+  .day-slot { left: 40%; right: 1%; width: auto; top: 18%; height: 40%; }
   .hero [data-tour], .grab { display: none; }
   .intro { bottom: 5.4rem; flex-wrap: nowrap; align-items: center; justify-content: start; }
   .intro .deck { display: none; }
