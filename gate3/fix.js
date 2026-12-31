@@ -2,7 +2,7 @@
 
 /* After a proven fix: open one more copy of today, put the fix in, and let the visitor keep it or undo it. */
 const putting = {run: 0, journey: null, job: null, by: 0, steps: new Map(), guard: []};
-const putWords = {before: ["Broken", "bad"], after: ["Works", "good"], undone: ["Broken", "bad"]};
+const putWords = {before: ["Broken", "bad"], after: ["Works", "good"], undone: ["Undone", ""], stuck: ["Not undone", "bad"]};
 
 function putStep(name, text, good) {
   putting.steps.set(name, [text, good]);
@@ -14,7 +14,8 @@ function putWord(name) {
   if (big.textContent === word && big.dataset.kind === kind) return;
   update(big, word);
   big.dataset.kind = kind;
-  if (!calm.matches) big.animate(kind === "good" ?
+  // Undoing folds the word back the way it came.
+  if (!calm.matches) big.animate(name === "undone" ? [{transform: "perspective(60rem) rotateY(-80deg)", opacity: 0}, {transform: "none", opacity: 1}] : kind === "good" ?
     [{fontVariationSettings: '"wdth" 62, "wght" 300', transform: "skewX(-16deg)"}, {fontVariationSettings: '"wdth" 108, "wght" 850', transform: "none"}] :
     [{fontVariationSettings: '"wdth" 108, "wght" 850', transform: "none"}, {fontVariationSettings: '"wdth" 62, "wght" 800', transform: "rotate(-2.5deg)"}, {transform: "none"}],
   {duration: 620, easing: "cubic-bezier(.2, 1.4, .3, 1)"});
@@ -24,15 +25,18 @@ function putEvent(event) {
   if (event.type === "state") update(el("put-says"), event.message);
   if (event.type === "computers") putStep("open", "One more copy of today is open", null);
   if (event.type === "applied") {
-    putWord(event.step);
+    putWord(event.step === "undone" && !event.same ? "stuck" : event.step);
     if (event.step === "before") putStep("before", "Before the fix, settle-up " + (event.result === "F" ? "crashes" : "gave an unexpected result"), event.result !== "F" ? null : false);
     if (event.step === "after") {
       putStep("after", "With the fix, both replies work", event.result === "P" && event.old === "P");
       putStep("files", event.files.length === 1 ? "Only " + event.files[0] + " changed" : "Files changed: " + event.files.length, event.files.length === 1);
       putStep("work", "The poster and the new expense are still there", event.kept);
     }
-    if (event.step === "undone") putStep("undone", "After the undo, every file is the same as before", event.same);
-    tone(event.step === "after" && event.result === "P" ? "good" : "crack");
+    if (event.step === "undone") {
+      putStep("undone", "After the undo, every file is the same as before", event.same);
+      if (event.result === "F") putStep("again", "Settle-up crashes again, because the fix is out", null);
+    }
+    tone(event.step === "after" && event.result === "P" ? "good" : event.step === "undone" && event.same ? "back" : "crack");
   }
   if (event.type === "decide") putting.by = event.by;
   if (event.type === "guarded") {

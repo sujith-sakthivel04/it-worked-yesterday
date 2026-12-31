@@ -51,11 +51,11 @@ pre { max-width: 100%; overflow: auto; padding: .9rem 1.1rem; background: var(--
 .lead { font-size: clamp(1.1rem, 1.45vw, 1.35rem); line-height: 1.42; max-width: 52rem; margin: 0; }
 .wrap { width: 100%; padding-inline: var(--gutter); }
 
-/* Floating controls. The rim is drawn on the canvas; the middle blurs whatever passes underneath. */
-.site-header { position: fixed; inset: 0 0 auto; z-index: 5; display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: .55rem var(--gutter) 0; pointer-events: none; transition: color .4s, opacity .3s; }
+/* The bar hangs from the top edge, so no text can show above it. */
+.site-header { position: fixed; inset: 0 0 auto; z-index: 5; display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: 0 var(--gutter); pointer-events: none; transition: color .4s, opacity .3s; }
 body[data-sky="day"] :is(.site-header, .menu) { color: var(--ink); }
-.bar { position: relative; flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem 2rem; min-height: 4.4rem; padding: .5rem .6rem .5rem 1.6rem; border-radius: 24px; pointer-events: auto; }
-.bar::before { content: ""; position: absolute; inset: 3px; border-radius: 21px; background: #1B0A0AF2; box-shadow: inset 0 0 0 1.5px #FFF8F130, 0 0 0 1px #FFF8F122, 0 .5rem 1.6rem #0000002E; transition: background-color .4s; z-index: -1; }
+.bar { position: relative; flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem 2rem; min-height: 4.4rem; padding: .5rem .6rem .5rem 1.6rem; border-radius: 0 0 24px 24px; pointer-events: auto; }
+.bar::before { content: ""; position: absolute; inset: 0 3px 3px; border-radius: 0 0 21px 21px; background: #1B0A0AF2; box-shadow: inset 0 0 0 1.5px #FFF8F130, 0 0 0 1px #FFF8F122, 0 .5rem 1.6rem #0000002E; transition: background-color .4s; z-index: -1; }
 body[data-sky="day"] .bar::before { background: #FFF3E8D9; }
 .lite .bar::before { backdrop-filter: none; background: #1B0A0A; }
 .lite body[data-sky="day"] .bar::before { background: #FFF3E8; }
@@ -666,9 +666,9 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
 }
 @media (max-width: 40rem) {
   :root { font-size: 16px; }
-  .site-header { padding: .6rem .6rem 0; }
-  .bar { min-height: 3.9rem; padding: .35rem .5rem .35rem 1rem; gap: .5rem; border-radius: 20px; }
-  .bar::before { border-radius: 17px; }
+  .site-header { padding: 0 .6rem; }
+  .bar { min-height: 3.9rem; padding: .35rem .5rem .35rem 1rem; gap: .5rem; border-radius: 0 0 20px 20px; }
+  .bar::before { border-radius: 0 0 17px 17px; }
   .wordmark { font-size: min(1.32rem, 5.6vw); font-stretch: 66%; }
   .controls { gap: 0; }
   .sound { padding: 0 .6rem; }
@@ -786,7 +786,6 @@ dialog details { border-top: 1px solid var(--line); padding: .3rem 0; }
 /* A phone on its side: the title, one line of words and the clock share a very low screen. */
 @media (max-height: 30rem) and (min-aspect-ratio: 1/1) {
   :root { font-size: 15px; scroll-padding-top: 5rem; }
-  .site-header { padding-top: .3rem; }
   .bar { min-height: 3.6rem; padding-block: .2rem; }
   .bar .menu-open { min-height: 3rem; }
   .act { padding-top: 5.4rem; }
