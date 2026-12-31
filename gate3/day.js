@@ -832,7 +832,10 @@ function openMenu() {
 let pointed;
 // The hovered word grows, and the glass around it grows with it.
 const grown = window.ResizeObserver && new ResizeObserver(() => { if (pointed && el("menu").open) el("menu-lens").style.width = pointed.offsetWidth + 40 + "px"; });
+// A phone's menu has its own sheets of light, so the sky stays as it is.
+const sheetMenu = matchMedia("(max-width: 40rem) and (max-aspect-ratio: 1/1)");
 function pointAt(item) {
+  if (sheetMenu.matches) return;
   const style = el("menu-lens").style, spot = item.offsetParent.getBoundingClientRect();
   style.left = spot.left + item.offsetLeft - 20 + "px";
   style.top = spot.top + item.offsetTop - 1 + "px";
@@ -841,6 +844,15 @@ function pointAt(item) {
   style.height = item.offsetHeight + 4 + "px";
   stage.peek(Number(item.dataset.light));
   document.body.dataset.sky = bright(Number(item.dataset.light)) ? "day" : "night";
+}
+/* On a phone the chosen sheet opens up first, while the page is already on its way. */
+function choose(link) {
+  if (sheetMenu.matches && !calm.matches) {
+    if (el("menu").querySelector(".chosen")) return;
+    link.classList.add("chosen");
+    setTimeout(() => { link.classList.remove("chosen"); el("menu").close(); }, 380);
+  } else el("menu").close();
+  go(link.dataset.id);
 }
 function go(id, long = 0) {
   if (screen !== "start") el("home").click();
@@ -1140,7 +1152,7 @@ el("chapters").replaceChildren(...CHAPTERS.map(([id, name, light]) => {
   const link = node("a", name);
   link.href = "#" + id;
   Object.assign(link.dataset, {id, light});
-  link.onclick = event => { event.preventDefault(); el("menu").close(); go(id); };
+  link.onclick = event => { event.preventDefault(); choose(link); };
   grown?.observe(link);
   link.onpointerenter = link.onfocus = () => pointAt(link);
   return link;

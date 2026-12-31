@@ -746,7 +746,8 @@ const stage = (() => {
     }
     toned = light;
     after = aim;
-    pour = Math.min(1, pour + gap / 1.15);
+    // The menu's words change colour at once, so its sky has to be quick too.
+    pour = Math.min(1, pour + gap / (peeked === null ? 1.15 : .4));
     rush = lerp(rush, Math.max(-1, Math.min(1, (scrollY - seenScroll) / height * 6)), soft(9));
     seenScroll = scrollY;
     drift += gap * (1 + Math.abs(rush) * 9);
