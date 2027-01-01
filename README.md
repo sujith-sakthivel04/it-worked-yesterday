@@ -7,7 +7,7 @@ Two small changes can break an app together, even when each one is fine alone. I
 ## Try it
 
 - Recorded site, always on: https://sujith-sakthivel04.github.io/it-worked-yesterday/
-- Live site, on real Fly computers: opens on 1 January 2027, and the link will be here
+- Live site, on real Fly computers, open until about 4 January 2027: https://iwy-controller-main-capra.sprites.app
 
 Allow 2 to 3 minutes for the main live case. The number of live cases is limited.
 
