@@ -193,7 +193,7 @@ details[open] > :not(summary) { animation: unfold .5s cubic-bezier(.2, 1, .3, 1)
 @keyframes unfold { from { opacity: 0; transform: perspective(50rem) rotateX(-55deg); } }
 
 /* Tour */
-.tour { position: fixed; z-index: 7; left: calc(var(--gutter) - .4rem); bottom: 1.2rem; width: min(36rem, 44vw); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .2rem 1.4rem; padding: .9rem 1.6rem 1.1rem; }
+.tour { position: fixed; z-index: 7; left: calc(var(--gutter) - .4rem); bottom: 1.2rem; width: min(36rem, 44vw); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .2rem 1.4rem; padding: .9rem 1.6rem 1.1rem; color: var(--white); }
 .tour::before { content: ""; position: absolute; inset: 6px; border-radius: 20px; backdrop-filter: blur(18px); background: #1B0A0AD9; box-shadow: inset 0 0 0 1.5px #FFF8F140; z-index: -1; }
 .tour p { margin: 0; font-weight: 650; font-size: 1.15rem; line-height: 1.3; min-height: 2.6em; align-content: center; }
 .tour button { background: none; border: 0; font-weight: 700; }
